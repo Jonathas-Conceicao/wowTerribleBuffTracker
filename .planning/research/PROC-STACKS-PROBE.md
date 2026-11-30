@@ -34,16 +34,26 @@ All results below are **in combat**, read by addon (tainted) code, unless marked
 - `StatusBar:SetTimerDuration`, every `Cooldown:SetCooldown*`: reject secret arguments from
   addon code (`AllowedWhenUntainted`, API docs).
 - **Blizzard proc art.** Forever ships no `Interface\SpellActivationOverlay\` textures: 0 of 16
-  candidates resolve (`SetTexture` returns true, `GetTexture` nil). TBT must ship its own art.
+  candidates resolve (`SetTexture` returns true, `GetTexture` nil). Control test by the user on
+  Forever, 2026-11-30: `Interface\SpellActivationOverlay\IconAlert` resolves to 457293 and
+  `IconAlertAnts` to 457294 (the folder exists and the method works), while `Arcane_Missiles` and
+  `GenericArc_05` stay nil. Retail's screen-edge art is texture files picked by the server's
+  `overlayFileDataID`, not atlases. The art is taken from retail and shipped (user decision).
 - **Blizzard overlay events.** On Forever `SPELL_ACTIVATION_OVERLAY_SHOW` never fired for these
   procs; `SPELL_ACTIVATION_OVERLAY_HIDE` fires with a nil spellID in constant bursts. Not usable
   as a trigger.
 
 ## Open
 
-- **Stack count of 1.** A raw `SetText(applications)` shows "1"; the CDM leaves single stacks
-  blank. A secret cannot be compared, so hiding it needs another route, e.g. a curve mapped to
-  alpha (`Frame:SetAlpha(curve result)` was accepted in an earlier probe). Untested.
+- **Stack count of 0 and 1.** A raw `SetText(applications)` shows the number as is. A single stack
+  of a stacking buff showing "1" is fine (user, 2026-11-30). A non-stacking buff likely reports
+  `applications = 0` (WoW convention, unverified on Forever) and would show "0", which must be
+  hidden. A curve cannot help: `LuaCurveObject:Evaluate` is `AllowedWhenUntainted`. Lead: learn
+  per spell, out of combat, whether its aura stacks. Run 5 checks the 0 convention and whether the
+  CDM replaces `auraDataCached` when the count changes.
+- **Scope (user, 2026-11-30):** stacks are drawn on top of Blizzard's icons in Merge Mode, on
+  **Forever only**, because Forever's CDM does not draw them (likely a Blizzard bug). Retail keeps
+  the CDM's own stack text.
 - **Aura tooltip ID.** One out-of-combat aura tooltip returned a secret id about 3s after combat,
   while a proc gained in combat was still up. One data point, which aura it was is unknown, and
   the user does not accept it as a finding without a labelled test.

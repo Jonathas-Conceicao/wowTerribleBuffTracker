@@ -51,14 +51,15 @@ local state = {
 -- under test. 400589 is Missile Barrage's BUFF; 400588 is the talent and never shows as an aura.
 -- overlay = draw the proc probe overlay; stacks = draw the stack mirror (P4) while the aura is up.
 local DEFAULT_WATCHES = {
-	{ id = 11213, overlay = true }, -- Arcane Concentration (Clearcasting)
-	{ id = 400589, overlay = true }, -- Missile Barrage (buff)
+	-- Run 5: the stack mirror is on all three, so a NON-stacking aura's raw count (expected 0) is seen.
+	{ id = 11213, overlay = true, stacks = true }, -- Arcane Concentration (Clearcasting), non-stacking
+	{ id = 400589, overlay = true, stacks = true }, -- Missile Barrage (buff)
 	{ id = 400574, stacks = true }, -- Arcane Blast stacking buff, in the CDM's buff icons (run 2 dump)
 }
 
 -- Logged at login so a pasted log always says which build produced it. Run 2 (2026-11-30) was
 -- silently the previous build, which is what made Missile Barrage look broken.
-local PROBE_BUILD = "run4: run3 + log saved to SavedVariables (TBTProcProbeLogDB)"
+local PROBE_BUILD = "run5: stacks on all watches, CDM cache-replace log, curve test"
 
 local function IsSecret(v)
 	return issecretvalue ~= nil and issecretvalue(v)
@@ -620,9 +621,34 @@ local function EnsureStackFrame(spellID)
 	return f
 end
 
+-- Curve test (run 5): could a curve map the secret count to an alpha that hides 0 and 1? The docs
+-- mark LuaCurveObject:Evaluate "AllowedWhenUntainted", so a refusal in combat is expected.
+local stackCurve
+local function CurveTest(apps)
+	if not stackCurve then
+		local ok, curve = pcall(function()
+			return C_CurveUtil.CreateCurve()
+		end)
+		if not ok or not curve then
+			Log("  curve: CreateCurve unavailable (%s)", curve)
+			return
+		end
+		pcall(curve.AddPoint, curve, 0, 0)
+		pcall(curve.AddPoint, curve, 1, 0)
+		pcall(curve.AddPoint, curve, 1.5, 1)
+		pcall(curve.AddPoint, curve, 100, 1)
+		stackCurve = curve
+	end
+	local ok, alpha = pcall(stackCurve.Evaluate, stackCurve, apps)
+	Log("  curve: Evaluate(applications=%s) ok=%s -> %s", apps, ok, alpha)
+end
+
 local function UpdateStacks(spellID, item, first)
 	local f = EnsureStackFrame(spellID)
 	local apps = CachedField(item, "applications")
+	if first then
+		CurveTest(apps)
+	end
 	local okRaw, errRaw = pcall(f.raw.SetText, f.raw, apps)
 	local unit, id = item.auraDataUnit, item.auraInstanceID
 	if IsSecret(unit) or unit == nil then
@@ -736,7 +762,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
 			pinning = false
 			Chat(
 				string.format(
-					"[run4] armed: watching 11213, 400589, 400574. %d/%d overlay textures found, %d CDM items dumped. Log is saved on logout/reload; /tbtproc show to view.",
+					"[run5] armed: watching 11213, 400589, 400574 (all with stack mirrors). %d/%d overlay textures found, %d CDM items dumped. Log is saved on logout/reload; /tbtproc show to view.",
 					hits,
 					#CANDIDATES,
 					n
@@ -847,6 +873,26 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
 		end
 		if present and w.stacks then
 			UpdateStacks(spellID, item, not w.present)
+		end
+		-- Does the CDM replace its cached aura table when the stack count changes? If it never
+		-- does, a counter fed from auraDataCached freezes at its first value. Table references are
+		-- plain, so the comparison is safe; the count is only readable out of combat.
+		if present then
+			local cached = item.auraDataCached
+			if not w.present then
+				w.cache, w.replaced = cached, 0
+				Log("  cache: first table, applications=%s", (CachedField(item, "applications")))
+			elseif not IsSecret(cached) and cached ~= w.cache then
+				w.cache, w.replaced = cached, w.replaced + 1
+				Log(
+					"WATCH %s: CDM cache REPLACED (#%s), applications=%s",
+					SpellName(spellID),
+					w.replaced,
+					(CachedField(item, "applications"))
+				)
+			end
+		elseif w.present then
+			Log("  cache: %s replaced %s time(s) while up", SpellName(spellID), w.replaced or 0)
 		end
 		w.present = present
 	end
