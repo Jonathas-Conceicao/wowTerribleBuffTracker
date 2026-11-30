@@ -6,8 +6,8 @@ local _, ns = ...
 -- never in ns.db.trackedBuffs, so no buff, cooldown or reminder path ever sees one. This file
 -- holds the data API the tab calls, Blizzard's SpellActivationOverlayFrame geometry, and the
 -- TBT-owned frame at screen centre that draws an overlay with Blizzard's own
--- SpellActivationOverlayTemplate (fade in, pulse, fade out, sound). Presence (whether the CDM
--- holds the overlay's aura) lives in this file too, from plan 94-02.
+-- SpellActivationOverlayTemplate (fade in, pulse, fade out, sound), and the presence engine that
+-- shows an overlay while the CDM holds its aura.
 --
 -- Bound by MergeMode.lua's CDM rules 1-4: field reads only on a CDM frame, no Blizzard mixin
 -- method called on one, no field written on one, nothing ever parented into one. Every value
@@ -15,7 +15,7 @@ local _, ns = ...
 -- called from another file, or from a function declared above it, is defined on ns (the
 -- file-local upvalue-order trap).
 
--- Filled by the presence engine (plan 94-02): [key] = true while a CDM item frame tracks the
+-- Filled by ns:ResolveOverlayCooldownIDs: [key] = true while an active CDM item frame tracks the
 -- overlay's spell. Declared first so ns:IsOverlayTrackedByCDM can answer from the start.
 local overlayCDMTracked = {}
 
@@ -270,6 +270,215 @@ function ns:IsOverlayArtShown(key)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- Presence (PROC-02, PROC-10). An overlay shows while a CDM item frame for its spell holds an
+-- aura instance. The proof is .planning/research/PROC-STACKS-PROBE.md (in combat, Forever).
+--
+-- The walk over the four viewers' item frames is the one generic-container call MergeMode.lua
+-- admits (viewer.itemFramePool:EnumerateActive, argued above ns:RefreshMergeShownSlots). On an
+-- item frame TBT reads two fields and nothing else: item.cooldownID and item.auraInstanceID. No
+-- method is called on an item frame, no field is written on one, nothing is parented into one,
+-- and the item's aura spell field is never read at all (secret in combat): the spell match goes
+-- through C_CooldownViewer's cooldown info, whose spell fields stay readable.
+--
+-- Presence is "auraInstanceID is non-nil OR secret"; a secret instance is never compared.
+--
+-- Event wiring: the CDM writes auraInstanceID in its own UNIT_AURA handler and TBT cannot order
+-- itself after it, so presence is a light 10 Hz poll, run only while an overlay sits in the
+-- active section. The spell -> cooldownID match is cached by cooldownID (so the pool recycling
+-- frames on layout never invalidates it) and re-resolved lazily, at the start of the next tick,
+-- after a CDM data/layout event, an overlay add/remove/section change, or a cooldownID the cache
+-- has never seen turning up in a pool.
+
+local VIEWER_NAMES =
+	{ "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer", "BuffBarCooldownViewer" }
+local POLL_INTERVAL = 0.1
+
+-- All module-level, wiped and never reassigned. cooldownIDToKey: [cooldownID] = overlay key.
+-- seenCooldownIDs: every readable cooldownID the last resolve walked, matched or not.
+-- presentNow: [key] = true for this tick. previousTracked: overlayCDMTracked before a resolve,
+-- so the CDM tab is refreshed only when the tile status actually changed.
+local cooldownIDToKey = {}
+local seenCooldownIDs = {}
+local presentNow = {}
+local previousTracked = {}
+
+local resolveDirty = true
+local pollActive = false
+local pollElapsed = 0
+local pollFrame = CreateFrame("Frame")
+
+-- Secret-safe equality: a secret never matches.
+local function SpellFieldMatches(value, spellID)
+	return value ~= nil and not issecretvalue(value) and value == spellID
+end
+
+local function InfoMatches(info, spellID)
+	if
+		SpellFieldMatches(info.spellID, spellID)
+		or SpellFieldMatches(info.overrideSpellID, spellID)
+		or SpellFieldMatches(info.overrideTooltipSpellID, spellID)
+	then
+		return true
+	end
+	local linked = info.linkedSpellIDs
+	if linked ~= nil and not issecretvalue(linked) and type(linked) == "table" then
+		for i = 1, #linked do
+			if SpellFieldMatches(linked[i], spellID) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function TrackedSetChanged()
+	for key in pairs(overlayCDMTracked) do
+		if not previousTracked[key] then
+			return true
+		end
+	end
+	for key in pairs(previousTracked) do
+		if not overlayCDMTracked[key] then
+			return true
+		end
+	end
+	return false
+end
+
+-- Re-reads which CDM item matches which overlay. Runs only from the poll tick after something
+-- marked it dirty, never per tick in steady state, so the info tables it receives are fine.
+-- Every overlay is matched, Not Displayed ones too, so the tab's tile status is right for them.
+function ns:ResolveOverlayCooldownIDs()
+	resolveDirty = false
+	wipe(previousTracked)
+	for key in pairs(overlayCDMTracked) do
+		previousTracked[key] = true
+	end
+	wipe(cooldownIDToKey)
+	wipe(seenCooldownIDs)
+	wipe(overlayCDMTracked)
+
+	local overlays = ns.db and ns.db.overlays
+	local getInfo = C_CooldownViewer and C_CooldownViewer.GetCooldownViewerCooldownInfo
+	if overlays and getInfo and next(overlays) then
+		for i = 1, #VIEWER_NAMES do
+			local viewer = _G[VIEWER_NAMES[i]]
+			local pool = viewer and viewer.itemFramePool
+			if pool and pool.EnumerateActive then
+				for item in pool:EnumerateActive() do
+					local cooldownID = item.cooldownID
+					if cooldownID ~= nil and not issecretvalue(cooldownID) and not seenCooldownIDs[cooldownID] then
+						seenCooldownIDs[cooldownID] = true
+						local ok, info = pcall(getInfo, cooldownID)
+						if ok and type(info) == "table" then
+							for key, entry in pairs(overlays) do
+								-- First match wins when two overlays name the same CDM item: an item
+								-- drives one overlay, and the other reads as not tracked on its tile.
+								if cooldownIDToKey[cooldownID] == nil and InfoMatches(info, entry.spellID) then
+									cooldownIDToKey[cooldownID] = key
+									overlayCDMTracked[key] = true
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- The Overlays tab's tile warning follows, only on a real change and never mid-drag (the drag
+	-- owns the panel's OnUpdate; its EndDrag refreshes the sections itself).
+	if
+		TrackedSetChanged()
+		and ns.RefreshTBTSections
+		and ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY
+		and ns.tbtPanel
+		and ns.tbtPanel:IsShown()
+		and not ns.tbtPanel:GetScript("OnUpdate")
+	then
+		ns:RefreshTBTSections()
+	end
+end
+
+local function PollTick(_, elapsed)
+	pollElapsed = pollElapsed + elapsed
+	if pollElapsed < POLL_INTERVAL then
+		return
+	end
+	pollElapsed = 0
+
+	if resolveDirty then
+		ns:ResolveOverlayCooldownIDs()
+	end
+	if not pollActive then
+		-- Woken only to resolve (tile status with no overlay in the active section).
+		pollFrame:SetScript("OnUpdate", nil)
+		return
+	end
+
+	local overlays = ns.db and ns.db.overlays
+	if not overlays then
+		return
+	end
+
+	wipe(presentNow)
+	for i = 1, #VIEWER_NAMES do
+		local viewer = _G[VIEWER_NAMES[i]]
+		local pool = viewer and viewer.itemFramePool
+		if pool and pool.EnumerateActive then
+			for item in pool:EnumerateActive() do
+				local cooldownID = item.cooldownID
+				if cooldownID ~= nil and not issecretvalue(cooldownID) then
+					local key = cooldownIDToKey[cooldownID]
+					if key then
+						local instance = item.auraInstanceID
+						if issecretvalue(instance) or instance ~= nil then
+							presentNow[key] = true
+						end
+					elseif not seenCooldownIDs[cooldownID] then
+						-- A cooldownID the last resolve never saw: the CDM's pool changed.
+						resolveDirty = true
+					end
+				end
+			end
+		end
+	end
+
+	local activeSection = ns.OVERLAY_SECTION_KEY
+	for key, entry in pairs(overlays) do
+		local wanted = entry.section == activeSection and presentNow[key] == true
+		if wanted then
+			if not shownKeys[key] then
+				ns:ShowOverlayArt(key)
+			end
+		elseif shownKeys[key] then
+			ns:HideOverlayArt(key)
+		end
+	end
+end
+
+-- Runs the OnUpdate while an overlay is active, or once more to resolve a dirty cache for the tile
+-- status; a player with no overlays pays nothing.
+local function UpdatePoll()
+	local overlays = ns.db and ns.db.overlays
+	local wanted = pollActive or (resolveDirty and overlays ~= nil and next(overlays) ~= nil)
+	if wanted then
+		if not pollFrame:GetScript("OnUpdate") then
+			pollElapsed = POLL_INTERVAL
+			pollFrame:SetScript("OnUpdate", PollTick)
+		end
+	else
+		pollFrame:SetScript("OnUpdate", nil)
+	end
+end
+
+-- Marks the cooldownID cache stale; the next tick re-resolves it.
+function ns:MarkOverlayResolveDirty()
+	resolveDirty = true
+	UpdatePoll()
+end
+
+---------------------------------------------------------------------------------------------------
 -- Data API. Operates on ns.db.overlays only. Record shape (Core.lua ADDON_LOADED):
 -- [key] = { spellID = <number the user typed>, section = "overlays"|"hidden", layoutOrder = <n> },
 -- plus position/scale once Phase 95's editor writes them.
@@ -277,21 +486,35 @@ end
 local HIDDEN_SECTION = "hidden"
 local MAX_SPELL_ID = 2147483647
 
--- Re-evaluates which overlays may draw: only the active section. Plan 94-02 extends it to
--- re-resolve presence. Safe before ADDON_LOADED (no ns.db yet).
+-- Re-evaluates which overlays may draw (only the active section, PROC-06), marks the presence
+-- cache stale, and starts or stops the poll. Safe before ADDON_LOADED (no ns.db yet).
 function ns:RefreshOverlays()
+	resolveDirty = true
 	local overlays = ns.db and ns.db.overlays
 	if not overlays then
+		pollActive = false
+		UpdatePoll()
 		return
 	end
+	-- Clearing a field during pairs is allowed; ns:HideOverlayArt only clears shownKeys[key].
 	for key in pairs(shownKeys) do
 		local entry = overlays[key]
 		if not entry or entry.section ~= ns.OVERLAY_SECTION_KEY then
 			ns:HideOverlayArt(key)
 		else
+			-- Re-applies position and scale to art already up.
 			ns:ShowOverlayArt(key)
 		end
 	end
+	local anyActive = false
+	for _, entry in pairs(overlays) do
+		if entry.section == ns.OVERLAY_SECTION_KEY then
+			anyActive = true
+			break
+		end
+	end
+	pollActive = anyActive
+	UpdatePoll()
 end
 
 -- The next free layoutOrder in a section: one past the highest saved there.
@@ -369,8 +592,8 @@ function ns:SetOverlayLayoutOrder(key, order)
 	end
 end
 
--- Whether a CDM item frame tracks this overlay's spell. Plan 94-02 fills the table; until then it
--- answers false.
+-- Whether an active CDM item frame tracks this overlay's spell, as of the last resolve. The
+-- Overlays tab's tile warning reads it; a change refreshes the tab.
 function ns:IsOverlayTrackedByCDM(key)
 	return overlayCDMTracked[key] == true
 end
@@ -381,11 +604,48 @@ end
 local overlayEventFrame = CreateFrame("Frame")
 pcall(overlayEventFrame.RegisterEvent, overlayEventFrame, "CVAR_UPDATE")
 
+-- Events after which the CDM's spell -> cooldownID mapping may have changed. Each only marks the
+-- cache stale; the resolve itself runs at the next poll tick, never inside the handler.
+local RESOLVE_EVENTS = {
+	"COOLDOWN_VIEWER_DATA_LOADED",
+	"COOLDOWN_VIEWER_TABLE_HOTFIXED",
+	"COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED",
+	"PLAYER_SPECIALIZATION_CHANGED",
+	"TRAIT_CONFIG_UPDATED",
+	"SPELLS_CHANGED",
+}
+local resolveEvents = {}
+for i = 1, #RESOLVE_EVENTS do
+	local name = RESOLVE_EVENTS[i]
+	if pcall(overlayEventFrame.RegisterEvent, overlayEventFrame, name) then
+		resolveEvents[name] = true
+	end
+end
+-- Login and every loading screen: ns.db exists by now, so this also starts the poll.
+pcall(overlayEventFrame.RegisterEvent, overlayEventFrame, "PLAYER_ENTERING_WORLD")
+
 overlayEventFrame:SetScript("OnEvent", function(_, event, name)
 	if event == "CVAR_UPDATE" then
 		-- Fires often; one compare, and nothing at all before the first overlay is drawn.
 		if parentFrame and not issecretvalue(name) and (name == OPACITY_CVAR or name == OPACITY_CVAR_LOWER) then
 			parentFrame:SetAlpha(OverlayOpacity())
 		end
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		ns:RefreshOverlays()
+	elseif resolveEvents[event] then
+		ns:MarkOverlayResolveDirty()
 	end
 end)
+
+-- The CDM settings window's own data change (a spell added, moved or removed) and its close.
+-- Registering an EventRegistry callback is neither a frame method call nor a mixin call on a CDM
+-- frame. The owner is overlayEventFrame: CallbackRegistry keeps one callback per owner per event,
+-- and ns and MergeMode.lua's frame already own these events elsewhere.
+if EventRegistry then
+	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", function()
+		ns:MarkOverlayResolveDirty()
+	end, overlayEventFrame)
+	EventRegistry:RegisterCallback("CooldownViewerSettings.OnHide", function()
+		ns:MarkOverlayResolveDirty()
+	end, overlayEventFrame)
+end
