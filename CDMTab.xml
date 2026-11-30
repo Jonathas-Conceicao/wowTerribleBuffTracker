@@ -7,9 +7,10 @@
 	     to avoid tainting CDM's secure TabButtons iteration.
 	     The anchors below are load-time placeholders only — CDMTab.lua re-anchors
 	     TBTSpellsTab under the bottom-most Blizzard tab, TBTSettingsTab under that
-	     and TBTRemindersTab (Phase 57.2) under TBTSettingsTab, so the order on
-	     screen is Blizzard's tabs, TBT Cooldowns, TBT Buffs, TBT Reminders. The
-	     same taint rule holds for all three: no parentArray.
+	     and TBTRemindersTab (Phase 57.2) under TBTSettingsTab, and TBTOverlaysTab
+	     (Phase 94) under TBTRemindersTab, so the order on screen is Blizzard's
+	     tabs, TBT Cooldowns, TBT Buffs, TBT Reminders, TBT Overlays. The same
+	     taint rule holds for all four: no parentArray.
 
 	     TBTSettingsTab keeps its name although it is the "TBT Buffs" tab: it is the
 	     original tab, every tracker that existed before v0.4.0 is a buff, and the
@@ -38,6 +39,15 @@
 		<Size x="43" y="55"/>
 		<Anchors>
 			<Anchor point="TOP" relativeTo="TBTSettingsTab"
+			        relativePoint="BOTTOM" x="0" y="-3"/>
+		</Anchors>
+	</Frame>
+
+	<Frame name="TBTOverlaysTab" parent="CooldownViewerSettings"
+	       inherits="LargeSideTabButtonTemplate">
+		<Size x="43" y="55"/>
+		<Anchors>
+			<Anchor point="TOP" relativeTo="TBTRemindersTab"
 			        relativePoint="BOTTOM" x="0" y="-3"/>
 		</Anchors>
 	</Frame>

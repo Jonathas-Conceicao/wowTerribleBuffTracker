@@ -109,6 +109,12 @@ function ns.RebuildContainerSectionDefs()
 		table.insert(SECTION_DEFS, { key = def.key, title = def.title, category = ns:GetContainerCategory(def) })
 		table.insert(VALID_DROP_SECTIONS, def.key)
 	end
+	-- Phase 94 (PROC-06): the Overlays tab's one active section. It is not an ns.CONTAINERS entry:
+	-- an overlay is drawn around the screen centre and positioned from this tab, never by Edit
+	-- Mode (user decision), so it has no container frame. Nothing here or below looks it up in
+	-- ns.CONTAINERS, and its contents come from ns.db.overlays, never from trackedBuffs.
+	table.insert(SECTION_DEFS, { key = ns.OVERLAY_SECTION_KEY, title = "Overlays", category = ns.OVERLAY_SECTION_KEY })
+	table.insert(VALID_DROP_SECTIONS, ns.OVERLAY_SECTION_KEY)
 	-- "both" means shown under either tab. Not Displayed is the drop target every tab needs,
 	-- and Suggested carries the + and settings squares, which the user asked to reach from
 	-- either tab. Their CONTENTS are still filtered by category in ns:RefreshTBTSections --
@@ -120,7 +126,8 @@ end
 
 ns.RebuildContainerSectionDefs()
 
--- Which tracker category the CDM tab is currently showing: "spells", "buffs" or "reminders".
+-- Which tracker category the CDM tab is currently showing: "spells", "buffs", "reminders" or
+-- "overlays" (ns.OVERLAY_SECTION_KEY, Phase 94; overlays live in ns.db.overlays, not trackedBuffs).
 --
 -- Defaults to "buffs" because every tracker that existed before v0.4.0 is a buff, so a player
 -- who has not touched the new tab finds their own trackers where they left them. Runtime-only:
@@ -993,7 +1000,11 @@ function ns:RefreshTBTSections()
 			-- they belong to the Buffs tab. The + and settings squares are NOT part of this --
 			-- they occupy the reserved slots and are built once in ns:BuildAllSections, so they
 			-- stay put under either tab, which is what the user asked for.
-			if def.key == "suggested" and ns.tbtActiveCategory == "spells" then
+			if def.key == "suggested" and ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
+				-- Phase 94 (PROC-01/PROC-10): no catalogue tiles under the Overlays tab on either
+				-- client yet; Suggested holds the + square alone (Phase 96 adds Forever procs).
+				-- Checked first, so the Reminders branch below never fills it with class buffs.
+			elseif def.key == "suggested" and ns.tbtActiveCategory == "spells" then
 				-- The Cooldowns tab offers the bag-derived item catalogue and nothing else: every
 				-- other catalogue entry is a buff meta-tracker.
 				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
@@ -3550,26 +3561,33 @@ local function AnchorTabBelowCDMTabs()
 	if not anchorTo then
 		return -- XML anchor stays in effect
 	end
-	-- Cooldowns first, then Buffs under it, then Reminders under that: the order the user asked
-	-- for, and the order the XML placeholder anchors already declare, restated here because this
-	-- runs against the live rects once the window has been shown.
+	-- Cooldowns first, then Buffs under it, then Reminders, then Overlays (Phase 94): the order
+	-- the user asked for, and the order the XML placeholder anchors already declare, restated
+	-- here because this runs against the live rects once the window has been shown.
 	TBTSpellsTab:ClearAllPoints()
 	TBTSpellsTab:SetPoint("TOP", anchorTo, "BOTTOM", 0, TAB_GAP)
 	TBTSettingsTab:ClearAllPoints()
 	TBTSettingsTab:SetPoint("TOP", TBTSpellsTab, "BOTTOM", 0, TAB_GAP)
 	TBTRemindersTab:ClearAllPoints()
 	TBTRemindersTab:SetPoint("TOP", TBTSettingsTab, "BOTTOM", 0, TAB_GAP)
+	TBTOverlaysTab:ClearAllPoints()
+	TBTOverlaysTab:SetPoint("TOP", TBTRemindersTab, "BOTTOM", 0, TAB_GAP)
 end
 
 ---------------------------------------------------------------------
 -- Tab init
 ---------------------------------------------------------------------
 
--- All three TBT tabs are set up identically apart from their label, the category they
+-- All four TBT tabs are set up identically apart from their label, the category they
 -- select and their icon. Written once here rather than inline per tab, so they cannot drift.
-local function SetUpTBTTab(tab, label, category, iconPath)
+-- flipVertical (Phase 94) turns the icon upside down. It is re-applied after every SetTexture,
+-- in the SetChecked override as well, so a re-texture can never drop the flip.
+local function SetUpTBTTab(tab, label, category, iconPath, flipVertical)
 	-- Set icon via SetTexture (not SetAtlas — our icon is a file, not an atlas)
 	tab.Icon:SetTexture(iconPath)
+	if flipVertical then
+		tab.Icon:SetTexCoord(0, 1, 1, 0)
+	end
 	tab.Icon:SetSize(30, 30)
 
 	-- Store atlas fields so SetChecked (from LargeSideTabButtonTemplate) works
@@ -3581,6 +3599,9 @@ local function SetUpTBTTab(tab, label, category, iconPath)
 	-- Override SetChecked to use SetTexture instead of SetAtlas
 	function tab:SetChecked(checked)
 		self.Icon:SetTexture(iconPath)
+		if flipVertical then
+			self.Icon:SetTexCoord(0, 1, 1, 0)
+		end
 		if self.SelectedTexture then
 			self.SelectedTexture:SetShown(checked)
 		end
@@ -3611,6 +3632,9 @@ function ns:InitCDMTab()
 	SetUpTBTTab(TBTSpellsTab, "TBT Cooldowns", "spells", TabIcon("icon_cooldown"))
 	SetUpTBTTab(TBTSettingsTab, "TBT Buffs", "buffs", TabIcon("icon_buff"))
 	SetUpTBTTab(TBTRemindersTab, "TBT Reminders", "reminders", TabIcon("icon_reminder"))
+	-- Phase 94 (PROC-01): the reminder bell upside down (94-CONTEXT) until the user's own icon
+	-- replaces it (ART-01, Phase 103). The category string is ns.OVERLAY_SECTION_KEY's value.
+	SetUpTBTTab(TBTOverlaysTab, "TBT Overlays", "overlays", TabIcon("icon_reminder"), true)
 
 	-- Create TBT content panel — plain frame matching CDM's content area
 	-- CDM's CooldownScroll has NO backdrop — it's a plain ScrollFrame
@@ -3755,6 +3779,7 @@ function ns:InitCDMTab()
 	TBTSpellsTab:Show()
 	TBTSettingsTab:Show()
 	TBTRemindersTab:Show()
+	TBTOverlaysTab:Show()
 end
 
 -- Switch the CDM tab between the two tracker categories. The section frames are not rebuilt --
@@ -3782,7 +3807,12 @@ function ns:DismissTBTDialogs()
 end
 
 function ns:SelectTBTCategory(category)
-	if category ~= "spells" and category ~= "buffs" and category ~= "reminders" then
+	if
+		category ~= "spells"
+		and category ~= "buffs"
+		and category ~= "reminders"
+		and category ~= ns.OVERLAY_SECTION_KEY
+	then
 		return
 	end
 
@@ -3794,6 +3824,7 @@ function ns:SelectTBTCategory(category)
 	TBTSpellsTab:SetChecked(category == "spells")
 	TBTSettingsTab:SetChecked(category == "buffs")
 	TBTRemindersTab:SetChecked(category == "reminders")
+	TBTOverlaysTab:SetChecked(category == ns.OVERLAY_SECTION_KEY)
 
 	ns:ShowTBTPanel()
 	ns.RelayoutTBTSections()
@@ -3834,6 +3865,7 @@ function ns:ShowTBTPanel()
 	TBTSpellsTab:SetChecked(ns.tbtActiveCategory == "spells")
 	TBTSettingsTab:SetChecked(ns.tbtActiveCategory == "buffs")
 	TBTRemindersTab:SetChecked(ns.tbtActiveCategory == "reminders")
+	TBTOverlaysTab:SetChecked(ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY)
 	for _, tabButton in ipairs(GetCDMTabs()) do
 		if tabButton.SetChecked then
 			tabButton:SetChecked(false)
@@ -3861,6 +3893,7 @@ function ns:HideTBTPanel()
 	TBTSpellsTab:SetChecked(false)
 	TBTSettingsTab:SetChecked(false)
 	TBTRemindersTab:SetChecked(false)
+	TBTOverlaysTab:SetChecked(false)
 end
 
 ---------------------------------------------------------------------
