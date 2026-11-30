@@ -1154,11 +1154,15 @@ function ns:RefreshTBTSections()
 				-- Phase 94 (PROC-01/PROC-10): no catalogue tiles under the Overlays tab on either
 				-- client yet; Suggested holds the + square alone (Phase 96 adds Forever procs).
 				-- Checked first, so the Reminders branch below never fills it with class buffs.
-			elseif ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
+			elseif ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY or def.key == ns.OVERLAY_SECTION_KEY then
 				-- The Overlays section and Not Displayed under the Overlays tab list ns.db.overlays
 				-- only: the trackedBuffs loop below never runs under this tab, and this never runs
-				-- under another, so neither kind of tile can show under the other's tab.
-				PlaceOverlayTiles(section, def.key)
+				-- under another, so neither kind of tile can show under the other's tab. Under
+				-- another tab the (hidden) Overlays section is only released above, so it costs
+				-- the trackedBuffs loop no extra pass and no extra table.
+				if ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
+					PlaceOverlayTiles(section, def.key)
+				end
 			elseif def.key == "suggested" and ns.tbtActiveCategory == "spells" then
 				-- The Cooldowns tab offers the bag-derived item catalogue and nothing else: every
 				-- other catalogue entry is a buff meta-tracker.
