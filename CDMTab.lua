@@ -258,6 +258,16 @@ local function CreateIconFrame(parent)
 	highlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
 	highlight:SetBlendMode("ADD")
 
+	-- 999.33 art preview: the meta-tracker banner on every CDM-tab tile, so the art can be judged
+	-- in place. Temporary and deliberately unconditional; which tiles get it is decided later.
+	-- The 56x56 source is padded to 64x64 by scripts/png2blp.js, so the crop puts the art's own
+	-- canvas exactly over the icon.
+	local banner = f:CreateTexture(nil, "OVERLAY")
+	banner:SetAllPoints(f)
+	banner:SetTexture(TAB_ICON_DIR .. "tbt_icon_banner")
+	banner:SetTexCoord(0, 0.875, 0, 0.875)
+	f.Banner = banner
+
 	-- Phase 46 (ITEM-03): charge count, copied field-for-field from Display.lua's
 	-- frame.chargeCount (Phase 38, CD-03) -- itself copied from Blizzard's own
 	-- CooldownViewerEssentialItemTemplate. Same child Frame + OVERLAY FontString +

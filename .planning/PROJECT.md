@@ -12,8 +12,9 @@ Players can see countdown timers for buffs/cooldowns that the game no longer sur
 
 Not defined yet. Start it with `/gsd-new-milestone`; phase numbering continues at 94, and the
 roadmap ends with a Release Review phase (Milestone Close-out). Open candidates are in the ROADMAP
-Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28, 999.29), plus community feedback on the
-untested v0.5.6 and v0.5.7 Forever and retail rows.
+Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28, 999.30-999.34), plus community feedback on
+the untested v0.5.6 and v0.5.7 Forever and retail rows. The user plans to draw the next milestone
+from 999.30-999.34 (intake 2026-11-30); the exact scope is not picked yet.
 
 <details>
 <summary>v0.5.8 Headmaster's Charge reminder — SHIPPED 2026-11-26</summary>
@@ -588,11 +589,17 @@ None until the next milestone. Earlier milestones' requirements are archived und
 Still open in the backlog:
 
 - **999.11, 999.15, 999.16** — see the ROADMAP Backlog.
-- **999.19** — stack count on custom trackers' buff icons (61-HUMAN-UAT #2 waits on it).
+- **999.19** — stack count on custom trackers' buff icons, Forever only (61-HUMAN-UAT #2 waits on it).
 - **999.27** — custom cooldown trackers keep a stale charge count after a spec change.
 - **999.28** — one aura pass for buffs, reminders and cooldown buffs, with a buff option (on for new
   buffs, off for existing ones and debuffs) to take presence and duration from the game.
-- **999.29** — weapon enchant reminders (shaman imbues, rogue poisons, oils).
+- **999.30** — proc-overlay (Activation Overlay) art for custom and CDM-tracked buffs; probe first.
+- **999.31** — configurable reminder lead time (default stays 10% of duration).
+- **999.32** — Forever Health/Mana/Rejuvenation potion meta-trackers (best usable rank, count).
+- **999.33** — side-banner art marking every TBT meta tracker (user supplies the art).
+- **999.34** — Reminders tab Suggested hides reminders already tracked, as items already do.
+
+999.29 (weapon enchant reminders) was closed as fixed on 2026-11-30.
 
 ## Current State
 

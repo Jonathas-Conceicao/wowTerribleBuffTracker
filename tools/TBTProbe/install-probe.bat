@@ -9,7 +9,10 @@ set "SOURCE=%~dp0"
 set "WOW_ROOT=%ProgramFiles(x86)%\World of Warcraft"
 if defined TBT_WOW_ROOT set "WOW_ROOT=%TBT_WOW_ROOT%"
 
-set "FILES=TBTProbe.toc Probe.lua DurationProbe.lua"
+rem Exactly ONE probe exists at a time (user rule, 2026-11-30): a new probe replaces the old one,
+rem never sits beside it. The destination folder is wiped before every copy so a removed probe
+rem can never linger in an install. SavedVariables live under WTF, not here, so nothing is lost.
+set "FILES=TBTProbe.toc ProcProbe.lua"
 set "FLAVORS=_retail_ _forever_"
 
 for %%F in (%FILES%) do (
@@ -24,7 +27,8 @@ set "INSTALLED=0"
 for %%L in (%FLAVORS%) do (
     if exist "%WOW_ROOT%\%%L\" (
         set "DEST=%WOW_ROOT%\%%L\Interface\AddOns\TBTProbe"
-        if not exist "!DEST!" mkdir "!DEST!"
+        if exist "!DEST!" rmdir /s /q "!DEST!"
+        mkdir "!DEST!"
         for %%F in (%FILES%) do (
             copy /Y "%SOURCE%%%F" "!DEST!\" >nul
             if errorlevel 1 (
@@ -43,4 +47,4 @@ if "!INSTALLED!"=="0" (
     exit /b 1
 )
 
-echo Done^^! Enable "TBT Probe" in the AddOns list, then /tbtp help
+echo Done^^! Enable "TBT Probe" in the AddOns list, then /tbtproc help
