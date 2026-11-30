@@ -51,6 +51,11 @@ tracker made from typed input is always a user tracker, never a meta tracker.
   warning.
 - [ ] **PROC-10**: On retail, the Overlays tab works the same with no Suggested procs; custom overlays
   behave exactly as on Forever.
+- [ ] **PROC-11** (optional, user 2026-11-30): an overlay can be set to hide its buff's own icon/bar
+  from TBT's CDM display while the overlay is in use, so the proc shows only as art. Only where TBT
+  already places the CDM's frames (Merge Mode) and only with the plain C setters Merge Mode already
+  uses; the CDM must keep tracking the buff, since the overlay reads it. If it cannot be done without
+  taint or Lua errors, it is dropped and recorded as such.
 
 ### Forever stack counter (999.27, reframed)
 
@@ -140,6 +145,7 @@ tracker made from typed input is always a user tracker, never a meta tracker.
 | PROC-04 | Phase 95 | Pending |
 | PROC-05 | Phase 95 | Pending |
 | PROC-07 | Phase 95 | Pending |
+| PROC-11 | Phase 95 | Pending (optional) |
 | PROC-08 | Phase 96 | Pending |
 | PROC-09 | Phase 96 | Pending |
 | STACK-01 | Phase 97 | Pending |

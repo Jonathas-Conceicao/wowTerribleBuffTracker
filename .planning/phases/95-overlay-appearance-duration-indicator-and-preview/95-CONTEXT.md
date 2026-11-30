@@ -55,6 +55,18 @@ PROC-04, PROC-05, PROC-07. Builds on Phase 94's overlay frames and tab.
   settings open/close hooks) rather than inventing a second one.
 - Previews of several overlays at the same position overlap like the real thing; acceptable.
 
+### Hide the buff's CDM icon (PROC-11, optional — user message mid-run, 2026-11-30)
+- User: "if possible Proc Overlay should have an option to hide the buff from bars, i.e., if user wanna
+  see proc, they might not care for the icon showing as well on the CDM, if we can't control this
+  (might cause taint/lua errors) we can drop this option."
+- A per-overlay checkbox, off by default: while set, the matching CDM item (icon or bar) is not shown
+  in TBT's Merge Mode display. Only in Merge Mode, through MergeReanchor's existing plain C setters /
+  slot layout (e.g. treat the slot as not drawn, or alpha 0 on TBT's cell), never a mixin call, field
+  write or SetParent on a CDM frame. Outside Merge Mode the option has no effect (Blizzard's own
+  viewer shows it) and the tooltip says so. The buff must stay tracked by the CDM — the overlay reads it.
+- If it cannot be done cleanly (taint, Lua errors, layout gaps that break the CDM's own layout), drop
+  it and record the reason in the SUMMARY; that is an accepted outcome.
+
 ### Claude's Discretion
 - Exact slider step, dropdown labels, layout of the appearance controls in the dialog.
 - Preview loop length.

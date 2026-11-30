@@ -396,7 +396,7 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
 ### Phase 95: Overlay Appearance, Duration Indicator and Preview
 **Goal**: The player shapes how each overlay looks, sees its remaining time, and can judge it without a proc
 **Depends on**: Phase 94
-**Requirements**: PROC-04, PROC-05, PROC-07
+**Requirements**: PROC-04, PROC-05, PROC-07, PROC-11 (optional: may be dropped if it cannot avoid taint)
 **Success Criteria** (what must be TRUE):
   1. Through the same edit flow trackers use, the user sets an overlay's art (a picker over the textures TBT ships), colour, size and position, sees the change on screen, and can change it again later; the values survive a logout/login
   2. With a duration indicator of down, up, left or right, the overlay's art drains in that direction over the aura's real remaining time, in combat included, with no arithmetic on a secret value; with none, the art stays whole until the aura drops
