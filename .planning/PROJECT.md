@@ -8,13 +8,64 @@ A WoW addon for manually tracking buff and cooldown timers, running on both **Mi
 
 Players can see countdown timers for buffs/cooldowns that the game no longer surfaces automatically.
 
-## Next Milestone
+## Current Milestone: v0.6.0 Proc Overlay and Meta Tracker improvements
 
-Not defined yet. Start it with `/gsd-new-milestone`; phase numbering continues at 94, and the
-roadmap ends with a Release Review phase (Milestone Close-out). Open candidates are in the ROADMAP
-Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28, 999.30-999.34), plus community feedback on
-the untested v0.5.6 and v0.5.7 Forever and retail rows. The user plans to draw the next milestone
-from 999.30-999.34 (intake 2026-11-30); the exact scope is not picked yet.
+**Goal:** Show procs as Blizzard-style screen overlays, make TBT's meta trackers recognisable, and
+round off reminders, Forever potions and Forever stack counts.
+
+**Kickoff (user, 2026-11-30).** Phases start at **94**. Branch
+`milestone/v0.6.0-proc-overlay-meta-trackers`, cut from `topic/dev` (`acde475`), which carries the
+pre-milestone work: backlog intake 999.30-999.34, the meta banner art and preview, the single
+probe and its findings (`.planning/research/PROC-STACKS-PROBE.md`). The squash merge to `main` at
+close carries all of it. Closes with cleanup, the user's in-game pass, then Release Review.
+
+**Target features:**
+
+- **Proc Overlays (999.30), a new TBT tab "Overlays"** in the CDM settings window. Tab icon: the
+  reminder bell turned upside down until the user's own art lands before the milestone closes.
+  - Shown while the **CDM has the aura up**: presence from the CDM item frame's fields, drain from
+    `StatusBar:SetMinMaxValues(t0, secret expirationTime)` (proved in combat on Forever).
+  - **Suggested (Forever only, for now):** each class's known procs that exist on Forever, looking
+    exactly like Blizzard's version (texture, position, size, colour), e.g. Mage Clearcasting and
+    Druid Omen of Clarity. **Which procs exist on Forever, and their retail-style presentation,
+    is researched inside the overlay phase, not at kickoff (user, 2026-11-30).** Art ships only
+    for those procs, taken from the SpellActivationOverlay addon (Blizzard's retail BLPs; Forever
+    has none: `IconAlert` resolves, `Arcane_Missiles` does not).
+  - **Custom overlays, both clients:** created like buff trackers, but drawn as overlay art.
+    CDM-driven (the buff must be in the CDM). The user picks art, colour, size and position, for
+    suggested and custom overlays alike.
+  - **Duration indicator:** none, down, up, left or right, per overlay.
+  - **Retail:** the same tab with no suggestions.
+- **Forever stack counter (999.27 as reframed by the user):** stack numbers drawn over Blizzard's
+  buff icons in Merge Mode, Forever only, because Forever's CDM does not draw them. Fed by writing
+  the CDM's secret `auraDataCached.applications` into a TBT FontString. Stacking buffs show 1 or
+  more; a "0" on non-stacking buffs is acceptable, with presentation refined at review. The
+  original 999.27 charge-count bug stays in the backlog.
+- **Meta tracker identity (999.33 plus the user's tooltip ask):**
+  - A meta tracker is **anything placed from Suggested** (Lust, Trinket, Pot, the new potions,
+    bag-item trackers, class-buff reminders, suggested overlays). Typed-in trackers never are.
+  - The TBT banner is drawn on meta trackers' tiles in the CDM tab only, never on user-created
+    ones and never on the on-screen display. The current art stays until the user redraws it.
+  - Every meta tracker tooltip opens with `TBT Meta Tracker: <name>` and one short line saying
+    what it tracks, then any extra info (IDs and so on). Lust on retail included. Short and direct.
+- **Reminder lead time (999.31):** set per reminder, meta reminders included, typed like
+  durations (`30`, `45s`, `2m`). The default shows 10% of the buff's duration, as today. A meta
+  reminder deleted and re-dragged from Suggested starts again from the defaults.
+- **Forever potion meta-trackers (999.32):** Health, Mana and Rejuvenation. Each shows the best
+  usable rank in the bags and its count, plus the shared potion cooldown; with none in the bags
+  the tile stays, desaturated, with a count of 0.
+- **Suggested hides tracked reminders (999.34)**, as the item catalogue already does. Reverses the
+  Phase 57.4 choice.
+
+**Scope rule:** nothing works differently from today except what is listed above.
+
+<details>
+<summary>Earlier "Next Milestone" note (2026-11-30)</summary>
+
+Open candidates were in the ROADMAP Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28,
+999.30-999.34), plus community feedback on the untested v0.5.6 and v0.5.7 Forever and retail rows.
+
+</details>
 
 <details>
 <summary>v0.5.8 Headmaster's Charge reminder — SHIPPED 2026-11-26</summary>
@@ -583,10 +634,11 @@ Recorded so they are not lost now that v0.4.0 has absorbed the rest of the backl
 
 ### Active
 
-None until the next milestone. Earlier milestones' requirements are archived under
-`.planning/milestones/`.
+v0.6.0 Proc Overlay and Meta Tracker improvements: see `.planning/REQUIREMENTS.md`. Earlier
+milestones' requirements are archived under `.planning/milestones/`.
 
-Still open in the backlog:
+Still open in the backlog (999.27's stack-count half, 999.30, 999.31, 999.32, 999.33 and 999.34 are
+in v0.6.0):
 
 - **999.11, 999.15, 999.16** — see the ROADMAP Backlog.
 - **999.19** — stack count on custom trackers' buff icons, Forever only (61-HUMAN-UAT #2 waits on it).
@@ -775,4 +827,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-26 after the v0.5.8 Headmaster's Charge reminder milestone*
+*Last updated: 2026-11-30 at the v0.6.0 Proc Overlay and Meta Tracker improvements kickoff*

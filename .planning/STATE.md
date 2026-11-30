@@ -1,37 +1,41 @@
 ---
 gsd_state_version: 1.0
-milestone: v0.5.8
-milestone_name: "Headmaster's Charge reminder"
-status: complete
-last_updated: "2026-11-26"
-last_activity: 2026-11-26 — v0.5.8 archived (audit passed), squash-merged to main, released as v0.5.8
+milestone: v0.6.0
+milestone_name: "Proc Overlay and Meta Tracker improvements"
+status: planning
+last_updated: "2026-11-30"
+last_activity: 2026-11-30 — Milestone v0.6.0 started
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 1
-  completed_plans: 1
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-26)
+See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** Players can see countdown timers for buffs/cooldowns that the game no longer surfaces automatically.
-**Current focus:** v0.5.8 shipped and archived 2026-11-26, squash-merged to `main` and released (`release.bat 0.5.8`, at the user's request). Next: `/gsd-new-milestone` (phases continue at 94).
+**Current focus:** v0.6.0 Proc Overlay and Meta Tracker improvements, started 2026-11-30 on branch
+`milestone/v0.6.0-proc-overlay-meta-trackers` (cut from `topic/dev`). Phases start at 94.
 
 ## Current Position
 
-Phase: 93 — Release Review (complete)
-Plan: none; see `.planning/milestones/v0.5.8-phases/93-release-review/93-SUMMARY.md`
-Status: Milestone audit PASSED (`.planning/v0.5.8-MILESTONE-AUDIT.md`). Every check verified in
-game on Forever.
-Last activity: 2026-11-26 — milestone archived, squash-merged and released
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-11-30 — Milestone v0.6.0 started
 
-Progress: [██████████] 100% (4/4 phases)
+Progress: [░░░░░░░░░░] 0%
 
+- v0.6.0 (started 2026-11-30): branch `milestone/v0.6.0-proc-overlay-meta-trackers`, cut from
+  `topic/dev` (`acde475`), which carries the pre-milestone backlog intake, banner art and probe.
+  Proc research (which procs exist on Forever, retail-style presentation) runs inside the overlay
+  phase, by user decision. Probe findings: `.planning/research/PROC-STACKS-PROBE.md`.
 - v0.5.8 (shipped 2026-11-26): branch `milestone/v0.5.8-headmasters-charge`, phases 90-93.
 - Phases started at **90**; the next milestone starts at **94** (numbering never restarts).
 - v0.5.8's phase directories are archived at `.planning/milestones/v0.5.8-phases/`.
