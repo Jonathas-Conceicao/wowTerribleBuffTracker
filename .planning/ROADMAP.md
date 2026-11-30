@@ -2,6 +2,7 @@
 
 ## Milestones
 
+- [ ] **v0.6.0 Proc Overlay and Meta Tracker improvements** — Phases 94-103 (in progress, started 2026-11-30)
 - [x] **v0.5.8 Headmaster's Charge reminder** — Phases 90-93 (shipped 2026-11-26) — [archive](milestones/v0.5.8-ROADMAP.md)
 - [x] **v0.5.7 Sleeping bag and some more** — Phases 86-89 (shipped 2026-11-10) — [archive](milestones/v0.5.7-ROADMAP.md)
 - [x] **v0.5.6 More Forever Reminders** — Phases 80-85 (shipped 2026-11-09) — [archive](milestones/v0.5.6-ROADMAP.md)
@@ -20,6 +21,23 @@
 - [x] **v0.2.4 SpellProvider Refactor** — Phases 17-24 (shipped 2026-04-22) — [archive](milestones/v0.2.4-ROADMAP.md)
 
 ## Phases
+
+### v0.6.0 Proc Overlay and Meta Tracker improvements (Phases 94-103) — IN PROGRESS
+
+Started 2026-11-30 on `milestone/v0.6.0-proc-overlay-meta-trackers`. Requirements in
+[`REQUIREMENTS.md`](REQUIREMENTS.md); probe findings in
+[`research/PROC-STACKS-PROBE.md`](research/PROC-STACKS-PROBE.md).
+
+- [ ] **Phase 94: Overlays Tab and Custom Overlays** — new Overlays tab on both clients; a typed aura ID becomes a CDM-driven overlay drawn with Blizzard's proc-overlay geometry, following the section model
+- [ ] **Phase 95: Overlay Appearance, Duration Indicator and Preview** — art, colour, size and position per overlay through the edit flow; a drain in one of four directions; a preview while the CDM settings window is open
+- [ ] **Phase 96: Forever Suggested Procs** — in-phase research of Forever's class procs and their retail look; Suggested lists them on Forever, with their art shipped from SpellActivationOverlay
+- [ ] **Phase 97: Forever Stack Counter** — stack numbers over Blizzard's buff icons in Merge Mode on Forever; retail unchanged
+- [ ] **Phase 98: Forever Potion Meta-Trackers** — Health, Mana and Rejuvenation Potion trackers in the Cooldowns tab's Suggested section on Forever
+- [ ] **Phase 99: Reminder Lead Time and Suggested Reminders** — a typed lead time per reminder; Suggested hides class-buff reminders already tracked
+- [ ] **Phase 100: Meta Tracker Identity** — the TBT banner on meta tracker tiles only, and a `TBT Meta Tracker:` opening line on every meta tracker tooltip
+- [ ] **Phase 101: Cleanup** — the milestone's own unused code and duplication, touched hot paths, stylua, release scripts, the probe kept out of the shipped set
+- [ ] **Phase 102: Testing Pass** — the user checks everything in game on Forever and retail; testing pass, no plans
+- [ ] **Phase 103: Release Review** — the user's tab icon and banner art shipped, README update and CHANGELOG draft, reviewed by the user as the last step
 
 <details>
 <summary>✅ v0.5.8 Headmaster's Charge reminder (Phases 90-93) — SHIPPED 2026-11-26</summary>
@@ -353,6 +371,132 @@ code. Verifying code that is about to be rewritten gets the order backwards.
 *Every phase through v0.5.8 (Phases 1-93) is archived under `.planning/milestones/`. The most recent
 is [`v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md), which carries the full detail for Phases 90-93.*
 
+### v0.6.0 Proc Overlay and Meta Tracker improvements
+
+**Scope rule for every v0.6.0 phase (user, carried from v0.5.6).** Nothing works differently from
+today except what the v0.6.0 requirements name. A meta tracker is anything placed from a Suggested
+section; a tracker made from typed input is always a user tracker. Overlays are CDM-driven only
+(never cast-driven), read presence from the CDM item frames' fields with no mixin call and no write
+to a CDM frame, and never use Blizzard's overlay events as a trigger. Closing order is fixed:
+feature phases, then Cleanup, then the user's in-game pass, then Release Review as the last phase.
+
+### Phase 94: Overlays Tab and Custom Overlays
+**Goal**: A player on either client can turn any aura the CDM tracks into a screen overlay, drawn where Blizzard draws proc art
+**Depends on**: Nothing in this milestone (first phase; follows Phase 93)
+**Requirements**: PROC-01, PROC-02, PROC-03, PROC-06, PROC-10
+**Success Criteria** (what must be TRUE):
+  1. The CDM settings window shows an Overlays tab beside TBT Cooldowns, Buffs and Reminders on Forever and on retail, with the upside-down reminder bell as its icon; on retail its Suggested section is empty
+  2. Typing a spell/aura ID in the Overlays tab's add dialog, which says the buff must be tracked in the CDM, creates a custom overlay that shows while the CDM has that aura up and hides when it drops, in and out of combat, with no Lua error and no taint
+  3. An overlay placed at Left, Right, Left + Right, Top, Bottom, Top + Bottom, Center or a corner lands at the position, size and mirroring Blizzard's `SpellActivationOverlayFrame` uses for that position
+  4. An overlay in an active section draws; one moved to Not Displayed stays saved but does not draw; one dropped on the delete zone is gone
+  5. Custom overlays behave the same on retail as on Forever
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 95: Overlay Appearance, Duration Indicator and Preview
+**Goal**: The player shapes how each overlay looks, sees its remaining time, and can judge it without a proc
+**Depends on**: Phase 94
+**Requirements**: PROC-04, PROC-05, PROC-07
+**Success Criteria** (what must be TRUE):
+  1. Through the same edit flow trackers use, the user sets an overlay's art (a picker over the textures TBT ships), colour, size and position, sees the change on screen, and can change it again later; the values survive a logout/login
+  2. With a duration indicator of down, up, left or right, the overlay's art drains in that direction over the aura's real remaining time, in combat included, with no arithmetic on a secret value; with none, the art stays whole until the aura drops
+  3. While the CDM settings window is open, every overlay in an active section shows a preview in its current art, colour, size and position without the proc being up; closing the window removes the previews
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 96: Forever Suggested Procs
+**Goal**: A Forever player can place their class's known procs from Suggested and see each one exactly as retail shows it
+**Depends on**: Phase 95
+**Requirements**: PROC-08, PROC-09
+**Success Criteria** (what must be TRUE):
+  1. A note in `.planning/research/` lists, per class, the procs that exist on Forever and each one's retail presentation (texture, position, size, colour), researched in this phase from Forever spell data, Blizzard's retail source and the SpellActivationOverlay addon
+  2. On Forever, the Overlays tab's Suggested section lists those procs for the player's class only, and a placed one (e.g. Mage Clearcasting, Druid Omen of Clarity) matches Blizzard's retail look for that proc; it takes the same art, colour, size, position and duration-indicator edits as a custom overlay
+  3. The overlay art TBT ships is exactly the BLPs those procs need, taken from SpellActivationOverlay and credited in a code comment and the research note, and they appear in the art picker
+  4. `scripts/png2blp.js` and `scripts/install.ps1` handle the source-less BLPs with no false warning, and install deploys them to every client folder
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 97: Forever Stack Counter
+**Goal**: Forever players in Merge Mode see the stack counts Forever's CDM leaves off its buff icons
+**Depends on**: Nothing in this milestone (independent of Phases 94-96)
+**Requirements**: STACK-01, STACK-02, STACK-03
+**Success Criteria** (what must be TRUE):
+  1. On Forever, in Merge Mode, every CDM buff icon TBT shows carries a stack number drawn over Blizzard's icon, in and out of combat, with no Lua error and no taint
+  2. A stacking buff shows its count (1 or more) and the number follows it as stacks are gained and lost; a non-stacking buff showing "0" is accepted for this milestone
+  3. The number is a TBT-owned font string fed from the CDM's own cached aura data; nothing is written to a CDM frame
+  4. On retail no TBT stack number appears and the CDM's own stack text is unchanged
+**Plans**: TBD
+
+### Phase 98: Forever Potion Meta-Trackers
+**Goal**: A Forever player can track their best Health, Mana and Rejuvenation Potion and the shared potion cooldown from one tile each
+**Depends on**: Nothing in this milestone (independent of Phases 94-97)
+**Requirements**: FPOT-01, FPOT-02, FPOT-03, FPOT-04
+**Success Criteria** (what must be TRUE):
+  1. On Forever, the Cooldowns tab's Suggested section offers Health Potion, Mana Potion and Rejuvenation Potion; on retail none of the three is offered
+  2. Each placed tile shows the highest rank of its family in the bags that the player can use, with that rank's count, and follows the bags as potions are gained or used
+  3. Using a potion shows the shared 120s potion cooldown on the tiles, readable in combat
+  4. With no potion of its family in the bags, the tile stays, desaturated, with a count of 0
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 99: Reminder Lead Time and Suggested Reminders
+**Goal**: Each reminder warns at the lead time the player chooses, and Suggested stops offering reminders already placed
+**Depends on**: Nothing in this milestone (independent of Phases 94-98)
+**Requirements**: LEAD-01, LEAD-02, LEAD-03, SUG-03
+**Success Criteria** (what must be TRUE):
+  1. Every reminder, user or meta, has a lead time typed like durations (`30`, `45s`, `2m`); left at its default, the reminder enters its lead window at 10% of the buff's duration, exactly as today
+  2. With a lead time set, the reminder enters its lead window at that time, and the typed value reads back exactly as typed after a logout/login, never rewritten from a read
+  3. A meta reminder deleted and dragged again from Suggested starts from the default lead time
+  4. The Reminders tab's Suggested section hides a class-buff reminder that is already tracked, and deleting that reminder brings its tile back
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 100: Meta Tracker Identity
+**Goal**: A player can tell TBT's meta trackers from their own at a glance, and every meta tracker says what it tracks
+**Depends on**: Phase 96, Phase 98 (suggested overlays and the potion trackers must exist), Phase 99
+**Requirements**: MTRK-01, MTRK-02
+**Success Criteria** (what must be TRUE):
+  1. In TBT's CDM tabs, the TBT banner is drawn on meta tracker tiles, in Suggested and once placed (suggested overlays and the new potion trackers included), and on no user-created tile; the all-tiles preview is gone
+  2. The on-screen display shows no banner
+  3. Every meta tracker's tooltip (Lust on retail, Trinket, Pot, the new potions, bag-item trackers, class-buff reminders, suggested overlays) opens with `TBT Meta Tracker: <name>` and one short line saying what it tracks, followed by the info it shows today
+  4. A user-created tracker's tooltip is unchanged
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 101: Cleanup
+**Goal**: The milestone's own code is clean, its hot paths are lean and the release scripts still work
+**Depends on**: Phase 100
+**Requirements**: CLEAN-04
+**Success Criteria** (what must be TRUE):
+  1. No unused code or duplication the milestone introduced remains; pre-existing code is not refactored
+  2. The overlay drain tick, the stack counter update and the CDM item walk allocate nothing per frame and do no redundant work
+  3. `stylua .` leaves no diff, line endings are intact (`git ls-files --eol`), and the release scripts are checked
+  4. The temporary probe (`tools/TBTProbe/`) is in neither the TOC load list nor the packaged file set
+**Plans**: TBD
+
+### Phase 102: Testing Pass
+**Goal**: The user confirms the milestone in game on both clients
+**Depends on**: Phase 101
+**Requirements**: VER-18
+**Success Criteria** (what must be TRUE):
+  1. On Forever: suggested and custom overlays at every position and with every duration indicator, their preview, and the stack counter in Merge Mode
+  2. On retail: custom overlays behave as on Forever, Suggested lists no procs, and no TBT stack number appears
+  3. The banner and tooltips, reminder lead times, the three potion trackers and the Suggested reminders behave as their requirements say
+  4. Anything not checked is recorded as untested rather than passed
+**Plans**: TBD (testing pass, no plans)
+
+### Phase 103: Release Review
+**Goal**: The user's own art ships and the milestone's player-facing text is ready for release
+**Depends on**: Phase 102
+**Requirements**: ART-01, REL-03
+**Success Criteria** (what must be TRUE):
+  1. The user's Overlays tab icon and redrawn banner art are converted to BLP and shipped, replacing the upside-down bell and the current banner; regenerating leaves `git status --short Media/` empty
+  2. No bug introduced and fixed inside the milestone is mentioned in code or doc comments, `README.md` or `CLAUDE.md`; `stylua .` leaves no diff
+  3. Screenshots in `Assets/` whose screen the milestone changed are listed for the user, and `README.md` is updated with the smallest true edit
+  4. A `## v0.6.0 — Proc Overlay and Meta Tracker improvements` section is drafted at the top of `CHANGELOG.md`, touching nothing below it
+  5. The user's review of `README.md` and `CHANGELOG.md` is the last step and closes the phase
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -427,6 +571,16 @@ is [`v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md), which carries the full d
 | 91. Cleanup | v0.5.8 | — | Complete (inline) | 2026-11-26 |
 | 92. Testing Pass | v0.5.8 | — | Complete (testing pass) | 2026-11-26 |
 | 93. Release Review | v0.5.8 | — | Complete (user review) | 2026-11-26 |
+| 94. Overlays Tab and Custom Overlays | v0.6.0 | 0/TBD | Not started | - |
+| 95. Overlay Appearance, Duration Indicator and Preview | v0.6.0 | 0/TBD | Not started | - |
+| 96. Forever Suggested Procs | v0.6.0 | 0/TBD | Not started | - |
+| 97. Forever Stack Counter | v0.6.0 | 0/TBD | Not started | - |
+| 98. Forever Potion Meta-Trackers | v0.6.0 | 0/TBD | Not started | - |
+| 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 0/TBD | Not started | - |
+| 100. Meta Tracker Identity | v0.6.0 | 0/TBD | Not started | - |
+| 101. Cleanup | v0.6.0 | 0/TBD | Not started | - |
+| 102. Testing Pass | v0.6.0 | — | Not started (testing pass) | - |
+| 103. Release Review | v0.6.0 | — | Not started (user review) | - |
 
 *Phases 43 and 44 ran as in-game testing passes rather than plan-driven phases, so they have no
 plan count and no phase directory. Their record is the run sheets in `.planning/testing/`.*

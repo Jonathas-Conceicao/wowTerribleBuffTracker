@@ -4,9 +4,9 @@ milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: planning
 last_updated: "2026-11-30"
-last_activity: 2026-11-30 — Milestone v0.6.0 started
+last_activity: 2026-11-30 — Roadmap created (Phases 94-103)
 progress:
-  total_phases: 0
+  total_phases: 10
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -25,10 +25,13 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 94 of 94-103 (Overlays Tab and Custom Overlays) — not started
 Plan: —
-Status: Defining requirements
-Last activity: 2026-11-30 — Milestone v0.6.0 started
+Status: Ready to plan
+Last activity: 2026-11-30 — Roadmap created (Phases 94-103)
+
+Next: Phase 94, Overlays Tab and Custom Overlays (`/gsd-plan-phase 94`). 10 phases: 94-100 features,
+101 Cleanup, 102 Testing Pass, 103 Release Review (ART-01 ships the user's art there).
 
 Progress: [░░░░░░░░░░] 0%
 

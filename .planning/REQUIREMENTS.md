@@ -132,3 +132,32 @@ tracker made from typed input is always a user tracker, never a meta tracker.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| PROC-01 | Phase 94 | Pending |
+| PROC-02 | Phase 94 | Pending |
+| PROC-03 | Phase 94 | Pending |
+| PROC-06 | Phase 94 | Pending |
+| PROC-10 | Phase 94 | Pending |
+| PROC-04 | Phase 95 | Pending |
+| PROC-05 | Phase 95 | Pending |
+| PROC-07 | Phase 95 | Pending |
+| PROC-08 | Phase 96 | Pending |
+| PROC-09 | Phase 96 | Pending |
+| STACK-01 | Phase 97 | Pending |
+| STACK-02 | Phase 97 | Pending |
+| STACK-03 | Phase 97 | Pending |
+| FPOT-01 | Phase 98 | Pending |
+| FPOT-02 | Phase 98 | Pending |
+| FPOT-03 | Phase 98 | Pending |
+| FPOT-04 | Phase 98 | Pending |
+| LEAD-01 | Phase 99 | Pending |
+| LEAD-02 | Phase 99 | Pending |
+| LEAD-03 | Phase 99 | Pending |
+| SUG-03 | Phase 99 | Pending |
+| MTRK-01 | Phase 100 | Pending |
+| MTRK-02 | Phase 100 | Pending |
+| CLEAN-04 | Phase 101 | Pending |
+| VER-18 | Phase 102 | Pending |
+| ART-01 | Phase 103 | Pending |
+| REL-03 | Phase 103 | Pending |
+
+**Coverage:** 27/27 v0.6.0 requirements mapped, none orphaned or duplicated.
