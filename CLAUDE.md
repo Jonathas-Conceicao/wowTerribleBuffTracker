@@ -23,6 +23,7 @@ WoW Midnight addon (version 12.0 and up) for tracking buff/cooldown timers manua
 - `Config.lua` — TBT's own settings panel under Options > AddOns (`/tbt`), shown standalone where the Settings API is missing
 - `Display.lua` — visual timer bars and buff icons
 - `ReminderClick.lua` — click-to-cast overlays for reminder icons: pooled SecureActionButtonTemplate buttons anchored to UIParent, placed and updated out of combat only
+- `ProcOverlays.lua` — proc overlays (Overlays tab): the userOverlay data API, Blizzard SpellActivationOverlayFrame geometry, and a TBT-owned frame at screen centre that draws each overlay with Blizzard's SpellActivationOverlayTemplate animation and sound while the CDM holds its aura (CDM item-frame field reads only, no mixin call, no field write, no parenting)
 - `CDMTab.xml` — TBT tab button XML definition for CDM settings
 - `CDMTab.lua` — CDM tab integration, sections UI, drag-and-drop, add/delete dialogs
 - `TerribleBuffTracker.toc` — the one TOC for every flavour; its load list is the shipped file set

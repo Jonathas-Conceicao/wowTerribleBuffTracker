@@ -19,4 +19,5 @@ EditModeFrames.lua
 Config.lua
 Display.lua
 ReminderClick.lua
+ProcOverlays.lua
 CDMTab.xml
