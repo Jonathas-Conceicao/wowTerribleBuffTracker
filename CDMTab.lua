@@ -252,6 +252,48 @@ local function AddSuggestedTracker(key, targetSection)
 	end
 end
 
+-- Phase 94 (PROC-06): overlay tile helpers. Declared above CreateIconFrame, the right-click menu,
+-- the drop handler and the listing, which all call them (a file-local declared below its caller
+-- is nil at runtime). One scratch list, wiped and refilled for each listing and each renumber,
+-- and one file-scope comparator, so neither path builds a table or a closure. Every overlay key
+-- is a "userOverlay:<id>" string, so the key compare is a stable tiebreak.
+local overlayKeyScratch = {}
+
+local function OverlayLayoutOrderLess(a, b)
+	local overlays = ns.db.overlays
+	local orderA = overlays[a].layoutOrder or 0
+	local orderB = overlays[b].layoutOrder or 0
+	if orderA == orderB then
+		return a < b
+	end
+	return orderA < orderB
+end
+
+-- Fills overlayKeyScratch with the overlay keys filed in sectionKey, in tile order.
+local function CollectOverlayKeys(sectionKey)
+	wipe(overlayKeyScratch)
+	for key, entry in pairs(ns.db.overlays) do
+		if entry.section == sectionKey then
+			overlayKeyScratch[#overlayKeyScratch + 1] = key
+		end
+	end
+	table.sort(overlayKeyScratch, OverlayLayoutOrderLess)
+	return overlayKeyScratch
+end
+
+local function RenumberOverlaySection(sectionKey)
+	for i, key in ipairs(CollectOverlayKeys(sectionKey)) do
+		ns:SetOverlayLayoutOrder(key, i)
+	end
+end
+
+-- After any overlay change from this tab: the tiles, then the drawn art. Never the buff preview
+-- timers -- an overlay is not a tracker.
+local function RefreshAfterOverlayChange()
+	ns:RefreshTBTSections()
+	ns:RefreshOverlays()
+end
+
 local function CreateIconFrame(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(38, 38)
@@ -305,6 +347,22 @@ local function CreateIconFrame(parent)
 
 	f:SetScript("OnEnter", function(self)
 		if not self.spellID then
+			return
+		end
+
+		-- Phase 94: an overlay tile shows its spell (name and ID) and, when no CDM item frame
+		-- tracks it, says so. A second overlay matching a CDM entry another overlay already
+		-- claimed reads as untracked too (first match wins in ProcOverlays.lua), so the grey line
+		-- names that case rather than leave "add it there" as the only advice.
+		if ns:IsOverlayKey(self.spellID) then
+			ns:ShowBuffTooltip(self, { spellID = ns:OverlayKeySpellID(self.spellID) }, {
+				showSpellID = true,
+			})
+			if not ns:IsOverlayTrackedByCDM(self.spellID) then
+				GameTooltip:AddLine("Not tracked by the Cooldown Manager — add it there", RED_FONT_COLOR:GetRGB())
+				GameTooltip:AddLine("Or another overlay already uses its Cooldown Manager entry", 0.6, 0.6, 0.6, true)
+				GameTooltip:Show()
+			end
 			return
 		end
 
@@ -416,6 +474,32 @@ local function CreateIconFrame(parent)
 						end
 					end
 					-- D-08: No "Remove" option for suggested items
+				end)
+				return
+			end
+			-- Phase 94 (PROC-06): an overlay moves between Overlays and Not Displayed only, or is
+			-- removed. No Edit yet (the overlay editor is Phase 95). Like the tracker menu below,
+			-- every button acts on the key the menu was opened for, never on self.spellID.
+			if ns:IsOverlayKey(self.spellID) then
+				MenuUtil.CreateContextMenu(self, function(_owner, rootDescription)
+					local overlayKey = self.spellID
+					if sectionName ~= ns.OVERLAY_SECTION_KEY then
+						rootDescription:CreateButton("Move to Overlays", function()
+							ns:SetOverlaySection(overlayKey, ns.OVERLAY_SECTION_KEY)
+							RefreshAfterOverlayChange()
+						end)
+					end
+					if sectionName ~= "hidden" then
+						rootDescription:CreateButton("Move to Not Displayed", function()
+							ns:SetOverlaySection(overlayKey, "hidden")
+							RefreshAfterOverlayChange()
+						end)
+					end
+					rootDescription:CreateDivider()
+					rootDescription:CreateButton("Remove", function()
+						ns:RemoveOverlay(overlayKey)
+						RefreshAfterOverlayChange()
+					end)
 				end)
 				return
 			end
@@ -680,7 +764,10 @@ BeginDrag = function(iconFrame)
 	-- is a tracker KEY, not necessarily a spellID, so the bare-icon fallback goes through the
 	-- parser instead of assuming the key IS a spellID.
 	local ghostInfo = ns:GetDisplayInfoForKey(iconFrame.spellID)
-	local ghostIconID = (ghostInfo and ghostInfo.icon) or ns:GetSpellIcon(ns:SpellKeySpellID(iconFrame.spellID))
+	-- An overlay key has no display info and is not spell-shaped (Phase 94); its own parser names
+	-- the spell, and for every other key it answers nil, leaving the tracker lookup as it was.
+	local ghostIconID = (ghostInfo and ghostInfo.icon)
+		or ns:GetSpellIcon(ns:SpellKeySpellID(iconFrame.spellID) or ns:OverlayKeySpellID(iconFrame.spellID))
 	ghost.Icon:SetTexture(ghostIconID)
 	ghost:Show()
 
@@ -749,6 +836,37 @@ local function GetDropLayoutOrder(sectionKey)
 	end
 end
 
+-- The overlay twin of EndDrag's commit branch. Only the Overlays section and Not Displayed are
+-- targets (ns:SetOverlaySection refuses anything else as well); any other result cancels.
+local function CommitOverlayDrop(key, originalSection, result)
+	if not (ns.db and ns.db.overlays and ns.db.overlays[key]) then
+		return
+	end
+	if result == "delete" then
+		ns:RemoveOverlay(key)
+	elseif result == ns.OVERLAY_SECTION_KEY or result == "hidden" then
+		-- Read from the tiles before anything moves, as the tracker path does. The drop order is
+		-- a tile index, so the target is renumbered 1..N in tile order first, while it still
+		-- holds exactly the tiles that index counted (the dragged one only on a same-section
+		-- drop); a gap left by an earlier move can then never misplace the drop.
+		local dropOrder = GetDropLayoutOrder(result)
+		if dropOrder then
+			RenumberOverlaySection(result)
+		end
+		if result ~= originalSection then
+			ns:SetOverlaySection(key, result)
+		end
+		if dropOrder then
+			ns:SetOverlayLayoutOrder(key, dropOrder)
+			RenumberOverlaySection(result)
+		end
+	else
+		return
+	end
+	RefreshAfterOverlayChange()
+	PlaySound(SOUNDKIT.UI_CURSOR_DROP_OBJECT)
+end
+
 EndDrag = function(commit)
 	if not tbtDragState.active then
 		return
@@ -769,6 +887,14 @@ EndDrag = function(commit)
 
 	if commit then
 		local result = SectionHitTest()
+		-- Phase 94: an overlay key never reaches a tracker path below (T-94-08). The state is
+		-- wiped before the refresh, as on every other committed drop.
+		if ns:IsOverlayKey(tbtDragState.spellID) then
+			local overlayKey, originalSection = tbtDragState.spellID, tbtDragState.originalSection
+			wipe(tbtDragState)
+			CommitOverlayDrop(overlayKey, originalSection, result)
+			return
+		end
 		if result == "delete" then
 			-- Phase 57.4 review WR-03: a Suggested tile is a catalogue entry, not a tracker. A
 			-- class-buff tile stays offered once tracked and carries the placed
@@ -897,6 +1023,8 @@ local function BuildTBTSection(parent, def)
 		-- call sites -- each tile loop only needs to Show()/SetText() when a count applies.
 		frame.chargeCount.Current:SetText("")
 		frame.chargeCount:Hide()
+		-- Phase 94: an overlay tile's not-in-the-CDM tint, cleared the same way.
+		frame.Icon:SetVertexColor(1, 1, 1)
 	end)
 
 	-- No section-wide highlight — CDM uses a ReorderMarker (insertion line) instead
@@ -949,6 +1077,28 @@ local function PlaceSuggestedKeyTile(section, key, slot)
 	item.layoutIndex = slot
 	item:Show()
 	return item
+end
+
+-- Phase 94 (PROC-06): one tile per overlay filed in sectionKey, in layoutOrder. Each tile is
+-- tinted when no CDM item frame tracks its spell; the pool reset clears the tint, so a recycled
+-- tile never carries it to a buff.
+local function PlaceOverlayTiles(section, sectionKey)
+	if not (ns.db and ns.db.overlays) then
+		return
+	end
+	for i, key in ipairs(CollectOverlayKeys(sectionKey)) do
+		local item = section.itemPool:Acquire()
+		item.spellID = key
+		-- ns:GetSpellIcon is the buff tiles' own lookup, question mark included.
+		item.Icon:SetTexture(ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
+		item.Icon:SetDesaturated(false)
+		if not ns:IsOverlayTrackedByCDM(key) then
+			item.Icon:SetVertexColor(1, 0.35, 0.35)
+		end
+		item.sectionName = sectionKey
+		item.layoutIndex = i
+		item:Show()
+	end
 end
 
 function ns:RefreshTBTSections()
@@ -1004,6 +1154,11 @@ function ns:RefreshTBTSections()
 				-- Phase 94 (PROC-01/PROC-10): no catalogue tiles under the Overlays tab on either
 				-- client yet; Suggested holds the + square alone (Phase 96 adds Forever procs).
 				-- Checked first, so the Reminders branch below never fills it with class buffs.
+			elseif ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
+				-- The Overlays section and Not Displayed under the Overlays tab list ns.db.overlays
+				-- only: the trackedBuffs loop below never runs under this tab, and this never runs
+				-- under another, so neither kind of tile can show under the other's tab.
+				PlaceOverlayTiles(section, def.key)
 			elseif def.key == "suggested" and ns.tbtActiveCategory == "spells" then
 				-- The Cooldowns tab offers the bag-derived item catalogue and nothing else: every
 				-- other catalogue entry is a buff meta-tracker.
