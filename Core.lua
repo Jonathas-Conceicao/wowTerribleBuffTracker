@@ -476,7 +476,7 @@ ns.activeTimers = {}
 -- fires roughly once per GCD in combat, while the tracker set only changes on a user edit.
 -- Folding both into one counter would force Display.lua to pay the expensive rebuild at the
 -- cheap counter's rate.
--- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Seven canonical kinds, one table that mints and
+-- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Eight canonical kinds, one table that mints and
 -- parses every saved key -- no other file may write a key literal or a "^prefix:" pattern.
 --
 --   userBuff     -- a user-made buff tracker
@@ -489,6 +489,10 @@ ns.activeTimers = {}
 --                   Trinket/pot and a bag item are told apart by entry.itemID (numeric = bag
 --                   item; nil = trinket/pot), never by the key shape -- all three share metaItem.
 --   userItem     -- reserved for a future custom item tracker; no producer yet.
+--   userOverlay  -- a user-made proc overlay (Phase 94), minted only from typed input in the
+--                   Overlays tab (typed input is always a USER kind; a meta overlay kind is
+--                   Phase 96's). Saved in ns.db.overlays, never in ns.db.trackedBuffs, so no
+--                   buff, cooldown or reminder code path ever sees one.
 --
 -- Every saved key has the shape "<kind>:<id>" -- ns:TrackerKey(kind, id) mints them, and the only
 -- other concatenations are Providers.lua's few sites that prepend the precomputed
@@ -503,6 +507,7 @@ ns.KIND = {
 	META_REMINDER = "metaReminder",
 	META_ITEM = "metaItem",
 	USER_ITEM = "userItem",
+	USER_OVERLAY = "userOverlay",
 }
 
 ns.KEY_SEPARATOR = ":"
@@ -557,6 +562,22 @@ function ns:KeyNumericID(key, kind)
 	end
 	local id = key:match(pattern)
 	return id and tonumber(id) or nil
+end
+
+-- Phase 94 (PROC-02/PROC-06): the Overlays tab's one active section. The tab's category string is
+-- also "overlays". USER_OVERLAY is deliberately absent from ns:SpellKeySpellID, ns.REMINDER_KINDS
+-- and ns.BUFF_LIKE_KINDS: an overlay is not a tracker, and nothing that classifies trackedBuffs
+-- entries may ever match one.
+ns.OVERLAY_SECTION_KEY = "overlays"
+
+-- True for a userOverlay:<id> key, false for every other key and for anything malformed.
+function ns:IsOverlayKey(key)
+	return ns:KeyKind(key) == ns.KIND.USER_OVERLAY
+end
+
+-- The numeric spell ID a userOverlay key names, or nil.
+function ns:OverlayKeySpellID(key)
+	return ns:KeyNumericID(key, ns.KIND.USER_OVERLAY)
 end
 
 -- The numeric item ID a metaItem key names, or nil for anything else -- including the two
@@ -1984,6 +2005,15 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 
 		if not ns.db.trackedBuffs then
 			ns.db.trackedBuffs = {}
+		end
+
+		-- Phase 94 (PROC-02): proc overlays live in their own table, seeded idempotently like every
+		-- default here, with no schemaVersion bump (the rule Phase 35.1/CONT-04 used). Record shape:
+		-- [key] = { spellID = <number the user typed>, section = "overlays"|"hidden", layoutOrder = <n> }.
+		-- position and scale are stored-as-nil defaults resolved at read time (ProcOverlays.lua), so
+		-- a record the user made is never rewritten to stamp a default.
+		if not ns.db.overlays then
+			ns.db.overlays = {}
 		end
 
 		if ns.db.tbtVisible == nil then
