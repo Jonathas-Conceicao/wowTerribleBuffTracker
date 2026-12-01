@@ -2340,17 +2340,6 @@ local function NotItemOrOverlayEditField(_, ctx)
 	return not (ns:IsOverlayKind(ctx.kind) and ctx.mode == "edit")
 end
 
-local function ValidOverlayColor(c)
-	if type(c) ~= "table" then
-		return false
-	end
-	local r, g, b = c.r, c.g, c.b
-	if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
-		return false
-	end
-	return r >= 0 and r <= 1 and g >= 0 and g <= 1 and b >= 0 and b <= 1
-end
-
 local function CopyOverlayColor(c)
 	return { r = c.r, g = c.g, b = c.b }
 end
@@ -2587,7 +2576,7 @@ local function MakeOverlayColorField()
 			state.editingKey = ctx and ctx.editingKey
 			-- Copied field by field, never aliased: editing the dialog cannot mutate the saved entry.
 			local saved = entry.color
-			if ValidOverlayColor(saved) then
+			if ns:IsValidOverlayColor(saved) then
 				state.original = CopyOverlayColor(saved)
 				state.value = CopyOverlayColor(saved)
 			else

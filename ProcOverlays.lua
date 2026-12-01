@@ -254,6 +254,11 @@ local function ValidUnit(v)
 	return type(v) == "number" and v >= 0 and v <= 1
 end
 
+-- True for a table whose r, g, b are numbers in 0..1. CDMTab.lua's Colour field prefill calls it too.
+function ns:IsValidOverlayColor(c)
+	return type(c) == "table" and ValidUnit(c.r) and ValidUnit(c.g) and ValidUnit(c.b)
+end
+
 -- The colour shown while a record has none: the ProcRow's colour for a metaOverlay key with a
 -- row, else the art row's defaultColor, else white. Three numbers, no allocation. Defined here,
 -- below ART_BY_ID, because it reads it (the upvalue-order trap). CDMTab's Colour swatch calls it.
@@ -273,7 +278,7 @@ end
 -- The record's colour if valid, else the default colour for the key and the resolved art.
 function ns:OverlayColor(entry, key)
 	local c = entry and entry.color
-	if type(c) == "table" and ValidUnit(c.r) and ValidUnit(c.g) and ValidUnit(c.b) then
+	if ns:IsValidOverlayColor(c) then
 		return c.r, c.g, c.b
 	end
 	return ns:OverlayDefaultColor(key, ns:OverlayArt(entry, key).id)
@@ -502,14 +507,16 @@ local DRAIN = {
 local SHADE = 0.22
 local DRAIN_INTERVAL = 0.04
 local PREVIEW_LOOP = 6
+-- A unique sentinel stored in rangeByKey while the preview's constant 0..PREVIEW_LOOP range is applied.
+local PREVIEW_RANGE = {}
 
 -- All wiped, never reassigned. itemByKey: the CDM item frame matched to the overlay (a reference
 -- only, nothing written on it); itemIDByKey: the cooldownID it was matched under; startByKey: t0;
 -- cachedByKey: the last auraDataCached table reference; instanceByKey / expByKey: the last
 -- auraInstanceID / expirationTime read while NOT secret (never a secret value); drainActive: keys
 -- whose shade is drawing; rangeByKey: the auraDataCached table the shade's min/max was last set
--- from (nil: set it on the next tick); shadeFailed: keys whose range setter rejected the expiration,
--- shade off until the next show.
+-- from (nil: set it on the next tick; PREVIEW_RANGE: the preview's constant range is applied);
+-- shadeFailed: keys whose range setter rejected the expiration, shade off until the next show.
 local itemByKey = {}
 local itemIDByKey = {}
 local startByKey = {}
@@ -670,16 +677,19 @@ local function DrainTick(_, elapsed)
 					end
 				end
 			elseif previewing and not presentNow[key] then
+				local previewApply = rangeByKey[key] ~= PREVIEW_RANGE
 				for i = 1, 2 do
 					local frame = slots[i]
 					local shade = frame and frame.shadeWanted and frame.shade
 					if shade then
 						shade:Show()
-						shade:SetMinMaxValues(0, PREVIEW_LOOP)
+						if previewApply then
+							shade:SetMinMaxValues(0, PREVIEW_LOOP)
+						end
 						shade:SetValue((now - previewStart) % PREVIEW_LOOP)
 					end
 				end
-				rangeByKey[key] = nil
+				rangeByKey[key] = PREVIEW_RANGE
 			end
 		end
 	end
@@ -797,11 +807,6 @@ function ns:HideOverlayArt(key)
 			end
 		end
 	end
-end
-
--- True while the overlay's art is up (or fading out after the last show call).
-function ns:IsOverlayArtShown(key)
-	return shownKeys[key] == true
 end
 
 ---------------------------------------------------------------------------------------------------
