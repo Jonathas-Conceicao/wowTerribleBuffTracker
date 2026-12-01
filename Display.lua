@@ -328,6 +328,7 @@ end
 -- Takes a frame (anchor), a proc table (numeric .spellID field), and optional opts.
 -- Uniform: no type-discriminating branches (DISP-01) and no duplicated GameTooltip
 -- wiring (DISP-03). Callers pass the proc directly — no legacy meta-info fallback chains.
+-- A meta key (ns:IsMetaKey) is routed to ns:ShowMetaTrackerTooltip first; the rest is the user path.
 ---------------------------------------------------------------------
 
 -- Fills GameTooltip with an item's own tooltip. SetItemByID is pcall'd: an item the client has
@@ -345,7 +346,158 @@ function ns:SetTooltipItem(itemID)
 	end
 end
 
+-- Phase 100 (MTRK-02): the stable tooltip name and the one grey line each fixed meta key shows.
+-- Item and spell keys carry their name from the client, so only the six fixed keys are listed.
+local META_TRACKER_TEXT = {
+	[ns.META_KEY.LUST] = { name = "Lust", line = "Tracks every Heroism and Bloodlust effect" },
+	[ns.META_KEY.TRINKET] = { name = "Trinket", line = "Tracks all current season's on-use trinkets" },
+	[ns.META_KEY.POT] = { name = "Damage Potion", line = "Tracks all current season's damage potions" },
+	[ns.META_KEY.POT_HEALTH] = {
+		name = "Health Potion",
+		line = "Tracks quantity and cooldown of your best Healing Potion",
+	},
+	[ns.META_KEY.POT_MANA] = {
+		name = "Mana Potion",
+		line = "Tracks quantity and cooldown of your best Mana Potion",
+	},
+	[ns.META_KEY.POT_REJUV] = {
+		name = "Rejuvenation Potion",
+		line = "Tracks quantity and cooldown of your best Rejuvenation Potion",
+	},
+}
+
+-- The one-liner for every meta key that is not one of the fixed six, by kind. Label lookup only:
+-- whether a key is meta is ns:IsMetaKey's decision.
+local META_KIND_LINE = {
+	[ns.KIND.META_ITEM] = "Tracks quantity and cooldown of this item",
+	[ns.KIND.META_REMINDER] = "Reminds you when this class buff is missing",
+	[ns.KIND.META_OVERLAY] = "Shows a screen overlay while this proc is active",
+	[ns.KIND.META_SKILL] = "Tracks this ability",
+}
+
+-- A plain, concat-safe name for a meta tracker's tooltip header.
+local function MetaTrackerName(key, proc)
+	local text = META_TRACKER_TEXT[key]
+	if text then
+		return text.name
+	end
+	local itemID = ns:ItemKeyItemID(key)
+	if itemID then
+		local name = C_Item.GetItemNameByID(itemID)
+		if not issecretvalue(name) and type(name) == "string" then
+			return name
+		end
+		return "Item " .. tostring(itemID)
+	end
+	local spellID = ns:SpellKeySpellID(key) or ns:OverlayKeySpellID(key)
+	if spellID then
+		return ns:SpellLabel(spellID)
+	end
+	local label = proc and proc.label
+	if not issecretvalue(label) and type(label) == "string" then
+		return label
+	end
+	return "Unknown"
+end
+
+-- One tooltip-data colour as r, g, b: the line's own colour when it has one, else the normal font.
+local function TooltipLineColor(color)
+	if type(color) == "table" and type(color.GetRGB) == "function" then
+		return color:GetRGB()
+	end
+	return NORMAL_FONT_COLOR:GetRGB()
+end
+
+-- Appends Blizzard's own tooltip body for a spell or item, skipping its first (name) line. getter is
+-- C_TooltipInfo.GetSpellByID or GetItemByID, or nil where the client has no such API, which makes
+-- this a no-op. A line whose text is secret or not a string is skipped, never compared or joined.
+local function AppendBlizzardBody(getter, id)
+	if type(getter) ~= "function" then
+		return
+	end
+	local ok, data = pcall(getter, id)
+	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then
+		return
+	end
+	for i = 2, #data.lines do
+		local line = data.lines[i]
+		local left = type(line) == "table" and line.leftText or nil
+		if not issecretvalue(left) and type(left) == "string" then
+			local lr, lg, lb = TooltipLineColor(line.leftColor)
+			local right = line.rightText
+			if not issecretvalue(right) and type(right) == "string" then
+				local rr, rg, rb = TooltipLineColor(line.rightColor)
+				GameTooltip:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
+			else
+				GameTooltip:AddLine(left, lr, lg, lb, true)
+			end
+		end
+	end
+end
+
+-- Every meta tracker tooltip (bar, icon, reminder overlay, CDM tab tile) is built here: the header,
+-- one grey line saying what it tracks, Blizzard's own spell or item body when the client supplies
+-- it, then TBT's own lines. frame anchors the tooltip; proc and opts may be nil.
+function ns:ShowMetaTrackerTooltip(frame, key, proc, opts)
+	GameTooltip_SetDefaultAnchor(GameTooltip, frame)
+	GameTooltip:SetText("TBT Meta Tracker: " .. MetaTrackerName(key, proc), 1, 1, 1)
+	local text = META_TRACKER_TEXT[key]
+	local oneLiner = text and text.line or META_KIND_LINE[ns:KeyKind(key)]
+	if oneLiner then
+		GameTooltip:AddLine(oneLiner, 0.5, 0.5, 0.5, true)
+	end
+
+	local itemID = ns:ItemKeyItemID(key)
+	local procItemID = proc and proc.itemID
+	if not itemID and not issecretvalue(procItemID) and type(procItemID) == "number" and procItemID > 0 then
+		itemID = procItemID
+	end
+	local spellID = proc and proc.spellID
+	if issecretvalue(spellID) or type(spellID) ~= "number" then
+		spellID = ns:SpellKeySpellID(key) or ns:OverlayKeySpellID(key)
+	end
+	local tooltipInfo = C_TooltipInfo
+	local spellResolves = false
+	if itemID then
+		AppendBlizzardBody(tooltipInfo and tooltipInfo.GetItemByID, itemID)
+	elseif spellID then
+		spellResolves = C_Spell.GetSpellInfo(spellID) ~= nil
+		if spellResolves then
+			AppendBlizzardBody(tooltipInfo and tooltipInfo.GetSpellByID, spellID)
+		end
+	end
+
+	local addedIDLine = false
+	if spellID and not itemID and ((opts and opts.showSpellID) or (not opts and spellResolves)) then
+		GameTooltip:AddLine(" ")
+		ns:AddSpellIDLines(GameTooltip, spellID, false)
+		addedIDLine = true
+	end
+	if opts then
+		local duration = proc and proc.duration
+		if opts.showDuration and not issecretvalue(duration) and type(duration) == "number" and duration > 0 then
+			if not addedIDLine then
+				GameTooltip:AddLine(" ")
+			end
+			GameTooltip:AddLine("TBT Duration: " .. duration .. "s", 0.8, 0.8, 0.8)
+		end
+		if opts.extraLines then
+			for _, line in ipairs(opts.extraLines) do
+				GameTooltip:AddLine(line, 0.5, 0.5, 0.5)
+			end
+		end
+	end
+	GameTooltip:Show()
+end
+
 function ns:ShowBuffTooltip(frame, proc, opts)
+	-- A meta key goes to the shared meta helper before anything else; a user key, and the Add/Edit
+	-- dialog previews (no key), fall through to the code below unchanged.
+	local metaKey = (opts and opts.metaKey) or (proc and proc.key)
+	if ns:IsMetaKey(metaKey) then
+		ns:ShowMetaTrackerTooltip(frame, metaKey, proc, opts)
+		return
+	end
 	GameTooltip_SetDefaultAnchor(GameTooltip, frame)
 	-- An item tracker (a bag item's saved entry is the on-screen icon's proc) gets the item's own
 	-- tooltip: it has no spellID, and the spell path below would show only its label.

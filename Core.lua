@@ -2649,6 +2649,78 @@ end
 -- the wrong one and then wondering why the timer never fires.
 ---------------------------------------------------------------------
 
+-- The Spell ID / Aura spell ID line, the aura secrecy line and the Base / Override spell ID lines
+-- for one spell, added to a tooltip. Shared by the TOOL-01 post-call below (Blizzard spell and aura
+-- tooltips) and by ns:ShowMetaTrackerTooltip, whose hand-built tooltip never runs a post-call. On ns
+-- because Display.lua calls it.
+function ns:AddSpellIDLines(tooltip, id, isAura)
+	-- issecretvalue() FIRST, before any comparison or concatenation — it is safe on nil
+	-- and on secrets, unlike everything below (same rule as BuffEngine.lua's aura read).
+	-- In combat an aura tooltip's id arrives as a SECRET number: type() still reports
+	-- "number", so a type check alone passes and gives false confidence, and the first
+	-- ~= or .. against it throws once execution is tainted by this addon. Observed
+	-- 2026-09-18 hovering a buff in combat.
+	--
+	-- Consequence, and it is a platform limit rather than something to work around: no
+	-- ID line appears for a restricted aura while in combat. Out of combat it shows
+	-- normally, and an aura whose spell is on Blizzard's never-secret allowlist still
+	-- shows even in combat — which is why this gates on the VALUE being secret rather
+	-- than on C_Secrets.ShouldAurasBeSecret(), a blanket combat gate that would
+	-- needlessly suppress the allowlisted case too.
+	if issecretvalue(id) or type(id) ~= "number" then
+		return
+	end
+	tooltip:AddLine((isAura and "Aura spell ID: " or "Spell ID: ") .. id, 0.8, 0.8, 0.8)
+
+	-- The aura secrecy level sits right under the ID line above: one guarded
+	-- API call and a prebuilt string, since this runs on every tooltip in the
+	-- game. An absent API or enum means no line at all, never an error. Every
+	-- TBT tile tooltip whose spell resolves reaches this same post-call through
+	-- SetSpellByID, so ns:ShowBuffTooltip must never add this line again for a
+	-- resolved spell -- only its own unresolved-ID branch does, since this
+	-- post-call never runs there.
+	local secrecyLine = ns:SecrecyLine(ns:SpellAuraSecrecy(id))
+	if secrecyLine then
+		tooltip:AddLine(secrecyLine, 0.8, 0.8, 0.8)
+	end
+
+	-- A spell and aura tooltip agree on this number because tooltipData.id IS the
+	-- spell ID in both cases — one field, not two that coincide. The divergence that
+	-- actually matters for tracking is a spell override: the ID a tooltip shows can
+	-- differ from the base spell, and UNIT_SPELLCAST_SUCCEEDED may report the other
+	-- one. Surface both sides whenever the client says they differ, so a mismatch is
+	-- visible at hover time instead of showing up as a timer that never fires.
+	-- Existence-checked (capability, not client identity) and pcall'd because these
+	-- can reject an ID the client does not fully know. Tooltips fire on hover, not
+	-- per frame, so this is not a hot path.
+	local function RelatedID(fn)
+		if type(fn) ~= "function" then
+			return nil
+		end
+		local ok, other = pcall(fn, id)
+		-- Same rule again, and it is needed independently: even with a non-secret id,
+		-- these APIs can hand back a secret number, and `other ~= id` then throws. The
+		-- pcall does NOT cover it — the call succeeds (ok == true) and the comparison
+		-- after it is what raises. So screen the return value before comparing it.
+		if not ok or issecretvalue(other) or type(other) ~= "number" then
+			return nil
+		end
+		if other ~= id then
+			return other
+		end
+		return nil
+	end
+
+	local base = RelatedID(C_Spell and C_Spell.GetBaseSpell)
+	if base then
+		tooltip:AddLine("Base spell ID: " .. base, 0.9, 0.7, 0.4)
+	end
+	local override = RelatedID(C_Spell and C_Spell.GetOverrideSpell)
+	if override then
+		tooltip:AddLine("Override spell ID: " .. override, 0.9, 0.7, 0.4)
+	end
+end
+
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
 	local SPELL_TYPE = Enum.TooltipDataType.Spell
 	local AURA_TYPES = {}
@@ -2669,72 +2741,7 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 		if not (isSpell or isAura) then
 			return
 		end
-		local id = tooltipData.id
-		-- issecretvalue() FIRST, before any comparison or concatenation — it is safe on nil
-		-- and on secrets, unlike everything below (same rule as BuffEngine.lua's aura read).
-		-- In combat an aura tooltip's id arrives as a SECRET number: type() still reports
-		-- "number", so a type check alone passes and gives false confidence, and the first
-		-- ~= or .. against it throws once execution is tainted by this addon. Observed
-		-- 2026-09-18 hovering a buff in combat.
-		--
-		-- Consequence, and it is a platform limit rather than something to work around: no
-		-- ID line appears for a restricted aura while in combat. Out of combat it shows
-		-- normally, and an aura whose spell is on Blizzard's never-secret allowlist still
-		-- shows even in combat — which is why this gates on the VALUE being secret rather
-		-- than on C_Secrets.ShouldAurasBeSecret(), a blanket combat gate that would
-		-- needlessly suppress the allowlisted case too.
-		if issecretvalue(id) or type(id) ~= "number" then
-			return
-		end
-		tooltip:AddLine((isAura and "Aura spell ID: " or "Spell ID: ") .. id, 0.8, 0.8, 0.8)
-
-		-- The aura secrecy level sits right under the ID line above: one guarded
-		-- API call and a prebuilt string, since this runs on every tooltip in the
-		-- game. An absent API or enum means no line at all, never an error. Every
-		-- TBT tile tooltip whose spell resolves reaches this same post-call through
-		-- SetSpellByID, so ns:ShowBuffTooltip must never add this line again for a
-		-- resolved spell -- only its own unresolved-ID branch does, since this
-		-- post-call never runs there.
-		local secrecyLine = ns:SecrecyLine(ns:SpellAuraSecrecy(id))
-		if secrecyLine then
-			tooltip:AddLine(secrecyLine, 0.8, 0.8, 0.8)
-		end
-
-		-- A spell and aura tooltip agree on this number because tooltipData.id IS the
-		-- spell ID in both cases — one field, not two that coincide. The divergence that
-		-- actually matters for tracking is a spell override: the ID a tooltip shows can
-		-- differ from the base spell, and UNIT_SPELLCAST_SUCCEEDED may report the other
-		-- one. Surface both sides whenever the client says they differ, so a mismatch is
-		-- visible at hover time instead of showing up as a timer that never fires.
-		-- Existence-checked (capability, not client identity) and pcall'd because these
-		-- can reject an ID the client does not fully know. Tooltips fire on hover, not
-		-- per frame, so this is not a hot path.
-		local function RelatedID(fn)
-			if type(fn) ~= "function" then
-				return nil
-			end
-			local ok, other = pcall(fn, id)
-			-- Same rule again, and it is needed independently: even with a non-secret id,
-			-- these APIs can hand back a secret number, and `other ~= id` then throws. The
-			-- pcall does NOT cover it — the call succeeds (ok == true) and the comparison
-			-- after it is what raises. So screen the return value before comparing it.
-			if not ok or issecretvalue(other) or type(other) ~= "number" then
-				return nil
-			end
-			if other ~= id then
-				return other
-			end
-			return nil
-		end
-
-		local base = RelatedID(C_Spell and C_Spell.GetBaseSpell)
-		if base then
-			tooltip:AddLine("Base spell ID: " .. base, 0.9, 0.7, 0.4)
-		end
-		local override = RelatedID(C_Spell and C_Spell.GetOverrideSpell)
-		if override then
-			tooltip:AddLine("Override spell ID: " .. override, 0.9, 0.7, 0.4)
-		end
+		ns:AddSpellIDLines(tooltip, tooltipData.id, isAura)
 	end)
 end
 
