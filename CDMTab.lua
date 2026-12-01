@@ -1138,11 +1138,13 @@ local function ApplyTileBanner(item)
 	item.Banner:SetShown(ns:IsMetaKey(item.spellID))
 end
 
--- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4) and the
--- Forever proc tiles (Overlays tab, Phase 96). The key is stored opaquely in item.spellID, which
--- every shared handler (drag, tooltip, right-click) reads. An overlay key has no display info, so
--- its icon falls back to the proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other
--- key). Pooled frames must lose a previous tile's grey and count, so both are cleared here.
+-- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4), the
+-- Forever proc tiles (Overlays tab, Phase 96) and the Forever potion family tiles (Cooldowns
+-- tab, Phase 98). The key is stored opaquely in item.spellID, which every shared handler (drag,
+-- tooltip, right-click) reads. An overlay key has no display info, so its icon falls back to the
+-- proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other key). Pooled frames must lose
+-- a previous tile's grey and count, so both are cleared here; the potion family tiles rely on
+-- that order, setting their own grey and count after this returns.
 local function PlaceSuggestedKeyTile(section, key, slot)
 	local item = section.itemPool:Acquire()
 	local info = ns:GetDisplayInfoForKey(key)
