@@ -7,7 +7,8 @@ local _, ns = ...
 -- holds the data API the tab calls, Blizzard's SpellActivationOverlayFrame geometry, and the
 -- TBT-owned frame at screen centre that draws an overlay with Blizzard's own
 -- SpellActivationOverlayTemplate (fade in, pulse, fade out, sound), and the presence engine that
--- shows an overlay while the CDM holds its aura.
+-- shows an overlay while the CDM holds its aura. Phase 96 adds Forever's class proc rows (ProcRow),
+-- offered in the Overlays tab's Suggested section as meta overlays (metaOverlay:<spellID>).
 --
 -- Bound by MergeMode.lua's CDM rules 1-4: field reads only on a CDM frame, no Blizzard mixin
 -- method called on one, no field written on one, nothing ever parented into one. Every value
@@ -23,6 +24,12 @@ local overlayCDMTracked = {}
 local overlayCDMShadowed = {}
 -- [key] = true for this poll tick while a CDM item holds the overlay's aura. Wiped, never reassigned.
 local presentNow = {}
+
+-- Forever class proc rows (Phase 96, PROC-08), filled once at load by ProcRow below. PROC_ROWS is
+-- the ordered list (the Suggested order); PROC_ROW_BY_SPELLID[spellID] = row. Declared here, above
+-- every function that reads them (the upvalue-order trap); never reassigned.
+local PROC_ROWS = {}
+local PROC_ROW_BY_SPELLID = {}
 
 ---------------------------------------------------------------------------------------------------
 -- Geometry (PROC-03), transcribed from Blizzard_FrameXML/SpellActivationOverlay.lua, where
@@ -116,9 +123,12 @@ ns.OVERLAY_SCALE_MAX = 2
 local OVERLAY_TEXTURE_DIR = "Interface\\AddOns\\TerribleBuffTracker\\Media\\Textures\\"
 local PLACEHOLDER_TEXTURE = "Interface\\Buttons\\WHITE8X8"
 
--- The art picker's data: one row per shipped texture, the picker lists whatever rows exist. Phase
--- 96 adds rows of the form { id, label, file = "overlay_<name>" } with the file under
--- Media/Textures; scripts/overlay-art-check.js proves the rows and the files match.
+-- The art picker's data: one row per shipped texture, the picker lists whatever rows exist
+-- (CDMTab.lua OVERLAY_ART_CHOICES is built from this table). The 12 file rows (Phase 96, PROC-09)
+-- are Blizzard's retail spell-activation overlay textures as redistributed by
+-- SpellActivationOverlay (MIT, https://github.com/ennvina/spellactivationoverlay), shipped
+-- byte-identical under Media/Textures; scripts/overlay-art-check.js proves the rows, the files,
+-- the proc rows and png2blp.js's SOURCELESS_BLPS agree.
 ns.OVERLAY_ART = {
 	{
 		id = "placeholder",
@@ -127,6 +137,18 @@ ns.OVERLAY_ART = {
 		defaultColor = { r = 1, g = 0.82, b = 0 },
 		defaultAlpha = 0.35,
 	},
+	{ id = "genericarc_05", label = "Generic Arc", file = "overlay_genericarc_05" },
+	{ id = "arcane_missiles", label = "Arcane Missiles", file = "overlay_arcane_missiles" },
+	{ id = "frozen_fingers", label = "Frozen Fingers", file = "overlay_frozen_fingers" },
+	{ id = "hot_streak", label = "Hot Streak", file = "overlay_hot_streak" },
+	{ id = "natures_grace", label = "Nature's Grace", file = "overlay_natures_grace" },
+	{ id = "serendipity", label = "Serendipity", file = "overlay_serendipity" },
+	{ id = "raging_blow", label = "Raging Blow", file = "overlay_raging_blow" },
+	{ id = "daybreak", label = "Daybreak", file = "overlay_daybreak" },
+	{ id = "white_tiger", label = "White Tiger", file = "overlay_white_tiger" },
+	{ id = "maelstrom_weapon", label = "Maelstrom Weapon", file = "overlay_maelstrom_weapon" },
+	{ id = "nightfall", label = "Nightfall", file = "overlay_nightfall" },
+	{ id = "impact", label = "Impact", file = "overlay_impact" },
 }
 ns.OVERLAY_DEFAULT_ART = "placeholder"
 
@@ -136,6 +158,52 @@ for _, row in ipairs(ns.OVERLAY_ART) do
 	ART_BY_ID[row.id] = row
 	ART_PATH[row.id] = row.path or (OVERLAY_TEXTURE_DIR .. row.file)
 end
+
+-- Load-time only (Phase 96, PROC-08): builds one Forever class proc row and indexes it. spellID is
+-- the ID a placed meta overlay matches against the CDM (its key is metaOverlay:<spellID>); art is an
+-- ns.OVERLAY_ART id; position a PARTS key; scale a fraction of Blizzard's size; r, g, b are 0-255 so
+-- a row reads like the research table (.planning/research/FOREVER-PROCS.md). Arguments are
+-- load-time literals, never secret. This is the ONE point that keeps a row off a client: nothing
+-- registers unless ns.CLIENT_IS_FOREVER (the one sanctioned client check), so retail has no rows
+-- and Suggested under Overlays stays empty there (PROC-10 unchanged). A record has no per-overlay
+-- alpha (only an art row's defaultAlpha), so SpellActivationOverlay's alpha-222 rows use the grey
+-- 222, 222, 222 instead.
+local function ProcRow(class, spellID, art, position, scale, r, g, b)
+	if ns.CLIENT_IS_FOREVER ~= true then
+		return
+	end
+	local row = {
+		class = class,
+		spellID = spellID,
+		art = art,
+		position = position,
+		scale = scale,
+		r = r / 255,
+		g = g / 255,
+		b = b / 255,
+	}
+	PROC_ROWS[#PROC_ROWS + 1] = row
+	PROC_ROW_BY_SPELLID[spellID] = row
+end
+
+-- The Forever proc rows, in Suggested order (one row per proc, one texture per row, no per-stack
+-- art). Presentation from Blizzard's retail SpellActivationOverlay data via SpellActivationOverlay's
+-- classes/*.lua. Clearcasting matches on 11213, the ID the mage probe saw the CDM item track
+-- (.planning/research/PROC-STACKS-PROBE.md); the buff itself is 12536.
+ProcRow("MAGE", 11213, "genericarc_05", "LeftRight", 1, 255, 255, 255) -- Mage: Clearcasting (buff 12536), the CDM item the mage probe proved present
+ProcRow("MAGE", 400589, "arcane_missiles", "LeftRight", 1, 255, 255, 255) -- Mage: Missile Barrage, matches the talent 400588 CDM item; mage probe proved it present
+ProcRow("MAGE", 400670, "frozen_fingers", "LeftRight", 1, 255, 255, 255) -- Mage: Fingers of Frost (unverified in game)
+ProcRow("MAGE", 400625, "hot_streak", "LeftRight", 0.9, 255, 255, 255) -- Mage: Hot Streak (unverified in game)
+ProcRow("DRUID", 16870, "natures_grace", "LeftRight", 1, 255, 255, 255) -- Druid: Omen of Clarity, natures_grace in every form, no form check; the user can change the art (unverified in game)
+ProcRow("DRUID", 16886, "serendipity", "Top", 0.7, 255, 255, 255) -- Druid: Nature's Grace (unverified in game)
+ProcRow("HUNTER", 415407, "raging_blow", "LeftRight", 1.2, 222, 222, 222) -- Hunter: Rapid Killing, alpha 222 as grey (unverified in game)
+ProcRow("PALADIN", 53672, "daybreak", "LeftRight", 1, 255, 255, 255) -- Paladin: Infusion of Light, ID 53672 unverified (SAO "@todo check") (unverified in game)
+ProcRow("PRIEST", 27828, "white_tiger", "LeftRight", 1.25, 32, 192, 255) -- Priest: Martyrdom (unverified in game)
+ProcRow("ROGUE", 14143, "raging_blow", "LeftRight", 1.2, 222, 222, 222) -- Rogue: Remorseless Attacks, alpha 222 as grey (unverified in game)
+ProcRow("SHAMAN", 16246, "genericarc_05", "LeftRight", 1, 255, 255, 255) -- Shaman: Elemental Focus (unverified in game)
+ProcRow("SHAMAN", 408505, "maelstrom_weapon", "Top", 1, 255, 255, 255) -- Shaman: Maelstrom Weapon (unverified in game)
+ProcRow("WARLOCK", 17941, "nightfall", "LeftRight", 1, 255, 255, 255) -- Warlock: Nightfall (unverified in game)
+ProcRow("WARLOCK", 440873, "impact", "Top", 0.8, 255, 255, 255) -- Warlock: Decimation (unverified in game)
 
 ns.OVERLAY_INDICATORS = {
 	{ key = "none", label = "None" },
