@@ -95,27 +95,47 @@ for name, parts in pairs(COMPLEX) do
 	PARTS[name] = parts
 end
 
--- The record's position if it names a known one, else the default.
-function ns:OverlayPosition(entry)
+-- The ProcRow a metaOverlay key names on this client, or nil: for a nil or non-string key, a
+-- userOverlay key, or a meta key with no registered row (always on retail). Declared above every
+-- accessor that reads it (the upvalue-order trap). Allocates nothing.
+local function ProcRowForKey(key)
+	local id = ns:KeyNumericID(key, ns.KIND.META_OVERLAY)
+	return id and PROC_ROW_BY_SPELLID[id] or nil
+end
+
+-- Defaults resolved at read time, in this order: a valid record field, then (for a metaOverlay key
+-- only) its ProcRow's value, then the global default. A meta overlay's row defaults are never
+-- written to its record. key is optional: absent = no row defaults (the Phase 95 behaviour).
+
+-- The record's position if it names a known one, else the row's, else the default.
+function ns:OverlayPosition(entry, key)
 	local position = entry and entry.position
 	if type(position) == "string" and PARTS[position] then
 		return position
 	end
+	local row = ProcRowForKey(key)
+	if row and PARTS[row.position] then
+		return row.position
+	end
 	return ns.OVERLAY_DEFAULT_POSITION
 end
 
--- The record's scale if it is a positive finite number, else the default.
-function ns:OverlayScale(entry)
+-- The record's scale if it is a positive finite number, else the row's, else the default.
+function ns:OverlayScale(entry, key)
 	local scale = entry and entry.scale
 	if type(scale) == "number" and scale > 0 and scale < math.huge then
 		return scale
+	end
+	local row = ProcRowForKey(key)
+	if row and type(row.scale) == "number" and row.scale > 0 and row.scale < math.huge then
+		return row.scale
 	end
 	return ns.OVERLAY_DEFAULT_SCALE
 end
 
 -- Appearance (Phase 95, PROC-04/05). Every field is optional on a record and absent until the user
--- sets it; every reader below resolves the default at read time and never writes the record.
--- Record shape additions: art = registry id, color = { r, g, b }, scale (fraction, 1 = Blizzard's
+-- sets it; every reader below resolves the default at read time and never writes the record. For a
+-- metaOverlay key the default is its ProcRow's value first (Phase 96). Record shape additions: art = registry id, color = { r, g, b }, scale (fraction, 1 = Blizzard's
 -- size), position = a PARTS key, indicator = "down" | "up" | "left" | "right".
 ns.OVERLAY_SCALE_MIN = 0.5
 ns.OVERLAY_SCALE_MAX = 2
@@ -215,10 +235,15 @@ ns.OVERLAY_INDICATORS = {
 -- "none" is a picker choice only, never stored: absent = none.
 local INDICATOR_STORED = { down = true, up = true, left = true, right = true }
 
-function ns:OverlayArt(entry)
+-- The record's art row if it names a known one, else the row's art, else the default art.
+function ns:OverlayArt(entry, key)
 	local id = entry and entry.art
 	if type(id) == "string" and ART_BY_ID[id] then
 		return ART_BY_ID[id]
+	end
+	local row = ProcRowForKey(key)
+	if row and ART_BY_ID[row.art] then
+		return ART_BY_ID[row.art]
 	end
 	return ART_BY_ID[ns.OVERLAY_DEFAULT_ART]
 end
@@ -227,16 +252,29 @@ local function ValidUnit(v)
 	return type(v) == "number" and v >= 0 and v <= 1
 end
 
-function ns:OverlayColor(entry)
-	local c = entry and entry.color
-	if type(c) == "table" and ValidUnit(c.r) and ValidUnit(c.g) and ValidUnit(c.b) then
-		return c.r, c.g, c.b
+-- The colour shown while a record has none: the ProcRow's colour for a metaOverlay key with a
+-- row, else the art row's defaultColor, else white. Three numbers, no allocation. Defined here,
+-- below ART_BY_ID, because it reads it (the upvalue-order trap). CDMTab's Colour swatch calls it.
+function ns:OverlayDefaultColor(key, artID)
+	local row = ProcRowForKey(key)
+	if row then
+		return row.r, row.g, row.b
 	end
-	local d = ns:OverlayArt(entry).defaultColor
+	local art = artID and ART_BY_ID[artID]
+	local d = art and art.defaultColor
 	if d then
 		return d.r, d.g, d.b
 	end
 	return 1, 1, 1
+end
+
+-- The record's colour if valid, else the default colour for the key and the resolved art.
+function ns:OverlayColor(entry, key)
+	local c = entry and entry.color
+	if type(c) == "table" and ValidUnit(c.r) and ValidUnit(c.g) and ValidUnit(c.b) then
+		return c.r, c.g, c.b
+	end
+	return ns:OverlayDefaultColor(key, ns:OverlayArt(entry, key).id)
 end
 
 function ns:OverlayIndicator(entry)
@@ -678,11 +716,11 @@ function ns:ShowOverlayArt(key, silent)
 		return
 	end
 	EnsureParent()
-	local parts = PARTS[ns:OverlayPosition(entry)]
-	local scale = ns:OverlayScale(entry)
-	local row = ns:OverlayArt(entry)
+	local parts = PARTS[ns:OverlayPosition(entry, key)]
+	local scale = ns:OverlayScale(entry, key)
+	local row = ns:OverlayArt(entry, key)
 	local path = ART_PATH[row.id]
-	local r, g, b = ns:OverlayColor(entry)
+	local r, g, b = ns:OverlayColor(entry, key)
 	local a = row.defaultAlpha or 1
 	local slots = SlotsFor(key)
 	local indicator = ns:OverlayIndicator(entry)
