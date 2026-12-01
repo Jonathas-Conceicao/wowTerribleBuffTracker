@@ -1152,7 +1152,10 @@ local function ApplyItemCount(icon, entry)
 	icon.chargeCount:Show()
 end
 
--- A cooldown slot's count: charges for a spell, stock for a bag item.
+-- A cooldown slot's count: charges for a spell, stock for a bag item or a potion family.
+--
+-- Phase 98 (FPOT-01/FPOT-03): a Forever potion family entry reads the tracked-count store too,
+-- through ns:HasTrackedItemCount, so its picked rank's count shows, 0 included.
 --
 -- Charges come from the game whoever owns the sweep: a typed duration says how long the player
 -- wants to wait, never how many charges the spell has.
@@ -1169,7 +1172,7 @@ local function ApplySlotCount(icon, entry)
 	if icon._cntGen ~= ns.cooldownGeneration or icon._cntKey ~= entry.key then
 		icon._cntGen = ns.cooldownGeneration
 		icon._cntKey = entry.key
-		if ns:IsBagItemEntry(entry) then
+		if ns:HasTrackedItemCount(entry) then
 			ApplyItemCount(icon, entry)
 		else
 			local spellID = entry.spellID
@@ -1228,6 +1231,12 @@ local function ApplyUserCooldown(icon, entry, now)
 	-- false, not nil, so "asserted clear" is distinguishable from "never asserted": a pooled
 	-- widget arriving here for the first time must always be told, and nil is what it starts at.
 	local want = running and startedAt or false
+	-- Phase 98 (FPOT-03): a potion family with none held stays grey even when ready. The set index
+	-- comes first, so a non-family entry pays one table index and no function call. Both values are
+	-- plain booleans built from plain numbers; a nil count (never readable) is not grey, and a bag
+	-- item at 0 is not touched.
+	local empty = ns.potionFamilyKeySet[entry.key] == true and ns:TrackedItemCount(entry.key) == 0
+	local grey = running or empty
 
 	-- Stamped for the same reason the buff path stamps icon._lastStart: SetCooldown is
 	-- fire-and-forget, so re-issuing it every tick would restart the animation every frame.
@@ -1243,10 +1252,11 @@ local function ApplyUserCooldown(icon, entry, now)
 	-- Grey while running, full colour when ready -- the same rule the engine path applies, but
 	-- reached by comparing numbers instead of relaying a secret boolean, so the GCD cannot leak
 	-- into it and there is no stale-snapshot problem to guard against.
-	if icon._userCdGrey ~= running then
-		icon._userCdGrey = running
+	-- Phase 98: also grey for an empty potion family (see `grey` above).
+	if icon._userCdGrey ~= grey then
+		icon._userCdGrey = grey
 		icon._desat = nil
-		icon.icon:SetDesaturated(running)
+		icon.icon:SetDesaturated(grey)
 	end
 
 	return true
@@ -1260,7 +1270,10 @@ local function ApplyCooldownSlot(icon, entry, settings, now)
 		spellID = nil
 	end
 
-	ApplyCachedIcon(icon, spellID, entry.iconOverride)
+	-- Phase 98 (FPOT-01): a potion family entry has no iconOverride by design -- the pick is
+	-- runtime-only and never saved -- so its icon comes from the runtime table Providers.lua fills.
+	-- ApplyCachedIcon re-caches when the override changes, so a rank switch swaps the texture.
+	ApplyCachedIcon(icon, spellID, entry.iconOverride or ns.potionFamilyIcon[entry.key])
 	ApplyIconStyle(icon, settings)
 	-- Phase 75 (BUFFDISP-02): the cooldown look, asserted before either sweep owner below runs, so
 	-- the handover from a buff re-issues the cooldown in this same pass.
@@ -1335,8 +1348,18 @@ local function ApplyCooldownSlot(icon, entry, settings, now)
 				-- current patch, so entry.duration stays 0, ApplyUserCooldown declines it at
 				-- its first guard, and it falls through to here and renders grey. No
 				-- cooldown means READY, which is full colour.
+				--
+				-- Phase 98 (FPOT-03): the one exception is a potion family with none held, which is
+				-- grey at 0 even before any cooldown was read (duration 0 lands here too). This
+				-- terminus re-runs on every count change, because the pick, the in-combat re-pick, the
+				-- decrement and the reconcile all call ns:MarkCooldownsDirty (98-01).
 				icon.cooldown:Clear()
-				ClearIconDesaturation(icon)
+				if ns.potionFamilyKeySet[entry.key] == true and ns:TrackedItemCount(entry.key) == 0 then
+					icon._desat = nil
+					icon.icon:SetDesaturated(true)
+				else
+					ClearIconDesaturation(icon)
+				end
 			end
 		end
 	end
