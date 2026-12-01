@@ -390,7 +390,11 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   3. An overlay placed at Left, Right, Left + Right, Top, Bottom, Top + Bottom, Center or a corner lands at the position, size and mirroring Blizzard's `SpellActivationOverlayFrame` uses for that position
   4. An overlay in an active section draws; one moved to Not Displayed stays saved but does not draw; one dropped on the delete zone is gone
   5. Custom overlays behave the same on retail as on Forever
-**Plans**: TBD
+**Plans**: 4 plans, executed 2026-11-30 (verification: human_needed, in-game checks)
+- [x] 94-01-PLAN.md — userOverlay kind, saved table, ProcOverlays.lua geometry and drawing
+- [x] 94-02-PLAN.md — CDM-driven presence and the CDM-tracked status
+- [x] 94-03-PLAN.md — Overlays tab, sections, tiles, untracked warning
+- [x] 94-04-PLAN.md — overlay mode of the add dialog
 **UI hint**: yes
 
 ### Phase 95: Overlay Appearance, Duration Indicator and Preview
