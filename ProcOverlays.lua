@@ -287,7 +287,8 @@ end
 -- active section. The spell -> cooldownID match is cached by cooldownID (so the pool recycling
 -- frames on layout never invalidates it) and re-resolved lazily, at the start of the next tick,
 -- after a CDM data/layout event, an overlay add/remove/section change, or a cooldownID the cache
--- has never seen turning up in a pool.
+-- has never seen turning up in a pool. In combat an existing mapping is kept and the resolve waits
+-- for PLAYER_REGEN_ENABLED (see ns:ResolveOverlayCooldownIDs).
 
 local VIEWER_NAMES =
 	{ "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCooldownViewer", "BuffBarCooldownViewer" }
@@ -307,9 +308,24 @@ local pollActive = false
 local pollElapsed = 0
 local pollFrame = CreateFrame("Frame")
 
--- Secret-safe equality: a secret never matches.
+-- resolveRetry: the last resolve left a cooldownID unmatched while its info was unreadable or one
+-- of its spell fields was secret, so that "no match" proves nothing. It is retried once a second
+-- out of combat, and at PLAYER_REGEN_ENABLED. infoHadSecret is the per-info flag the match sets.
+local RETRY_INTERVAL = 1
+local resolveRetry = false
+local retryElapsed = 0
+local infoHadSecret = false
+
+-- Secret-safe equality: a secret never matches, and is noted so the resolve retries later.
 local function SpellFieldMatches(value, spellID)
-	return value ~= nil and not issecretvalue(value) and value == spellID
+	if value == nil then
+		return false
+	end
+	if issecretvalue(value) then
+		infoHadSecret = true
+		return false
+	end
+	return value == spellID
 end
 
 local function InfoMatches(info, spellID)
@@ -323,12 +339,16 @@ local function InfoMatches(info, spellID)
 	-- ns:CanReadTable (BuffEngine.lua): a restricted table type-checks as a table but throws when
 	-- indexed or measured, so it is skipped like a secret.
 	local linked = info.linkedSpellIDs
-	if not issecretvalue(linked) and ns:CanReadTable(linked) then
+	if issecretvalue(linked) then
+		infoHadSecret = true
+	elseif ns:CanReadTable(linked) then
 		for i = 1, #linked do
 			if SpellFieldMatches(linked[i], spellID) then
 				return true
 			end
 		end
+	elseif type(linked) == "table" then
+		infoHadSecret = true
 	end
 	return false
 end
@@ -350,8 +370,18 @@ end
 -- Re-reads which CDM item matches which overlay. Runs only from the poll tick after something
 -- marked it dirty, never per tick in steady state, so the info tables it receives are fine.
 -- Every overlay is matched, Not Displayed ones too, so the tab's tile status is right for them.
+--
+-- In combat a mapping that already exists is kept: spell fields may be secret there, and a resolve
+-- would wipe a good mapping for one it cannot rebuild. resolveDirty stays set, and
+-- PLAYER_REGEN_ENABLED wakes the poll to resolve then. An empty mapping has nothing to lose, so a
+-- login or reload in combat still resolves at once.
 function ns:ResolveOverlayCooldownIDs()
+	if next(cooldownIDToKey) ~= nil and InCombatLockdown() then
+		return
+	end
 	resolveDirty = false
+	resolveRetry = false
+	retryElapsed = 0
 	wipe(previousTracked)
 	for key in pairs(overlayCDMTracked) do
 		previousTracked[key] = true
@@ -375,6 +405,7 @@ function ns:ResolveOverlayCooldownIDs()
 						-- proof is Forever-only, so an inaccessible table is skipped, never indexed.
 						local ok, info = pcall(getInfo, cooldownID)
 						if ok and ns:CanReadTable(info) then
+							infoHadSecret = false
 							for key, entry in pairs(overlays) do
 								-- First match wins when two overlays name the same CDM item: an item
 								-- drives one overlay, and the other reads as not tracked on its tile.
@@ -383,6 +414,12 @@ function ns:ResolveOverlayCooldownIDs()
 									overlayCDMTracked[key] = true
 								end
 							end
+							if infoHadSecret and cooldownIDToKey[cooldownID] == nil then
+								resolveRetry = true
+							end
+						elseif ok and type(info) == "table" then
+							-- Unreadable (restricted) info: unmatched for now, retried later.
+							resolveRetry = true
 						end
 					end
 				end
@@ -408,6 +445,12 @@ local function PollTick(_, elapsed)
 	pollElapsed = pollElapsed + elapsed
 	if pollElapsed < POLL_INTERVAL then
 		return
+	end
+	if resolveRetry and not resolveDirty then
+		retryElapsed = retryElapsed + pollElapsed
+		if retryElapsed >= RETRY_INTERVAL and not InCombatLockdown() then
+			resolveDirty = true
+		end
 	end
 	pollElapsed = 0
 
@@ -627,6 +670,8 @@ for i = 1, #RESOLVE_EVENTS do
 end
 -- Login and every loading screen: ns.db exists by now, so this also starts the poll.
 pcall(overlayEventFrame.RegisterEvent, overlayEventFrame, "PLAYER_ENTERING_WORLD")
+-- Combat end: runs a resolve deferred in combat, or retries one that met a secret field.
+pcall(overlayEventFrame.RegisterEvent, overlayEventFrame, "PLAYER_REGEN_ENABLED")
 
 overlayEventFrame:SetScript("OnEvent", function(_, event, name)
 	if event == "CVAR_UPDATE" then
@@ -636,6 +681,10 @@ overlayEventFrame:SetScript("OnEvent", function(_, event, name)
 		end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		ns:RefreshOverlays()
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		if resolveDirty or resolveRetry then
+			ns:MarkOverlayResolveDirty()
+		end
 	elseif resolveEvents[event] then
 		ns:MarkOverlayResolveDirty()
 	end
