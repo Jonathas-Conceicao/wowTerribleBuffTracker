@@ -2,9 +2,9 @@
 phase: 100-meta-tracker-identity
 fixed_at: 2026-12-01T00:00:00Z
 review_path: .planning/phases/100-meta-tracker-identity/100-REVIEW.md
-iteration: 1
-findings_in_scope: 5
-fixed: 5
+iteration: 2
+findings_in_scope: 2
+fixed: 2
 skipped: 0
 status: all_fixed
 ---
@@ -74,8 +74,65 @@ Gates after every fix: `stylua .`, `git ls-files --eol` (crlf, no CRCR), `node s
 - **funcBody.** It now stops only at a column-0 `end`.
 - **Selftest.** Two new cases: banner applied before spellID (must fail), and an indented `end` before `banner:Hide()` in CreateIconFrame (must pass). The selftest now runs 20 cases, all passing. The real repo check still passes.
 
+## Iteration 2
+
+**Source review:** 100-REVIEW.md, rewritten for iteration 2: 2 warnings, 3 info.
+**Scope:** WR-01 and WR-02. Info items were taken only where the change touches comments alone.
+
+**Summary:**
+- Findings in scope: 2
+- Fixed: 2, plus 2 comment-only info items
+- Skipped: IN-01, which is a code change outside the warning scope
+
+**Gates:** after each commit, these all pass:
+- `stylua .`
+- `git ls-files --eol`, plus a byte count: every line ends CRLF and no CRCR appears
+- `node scripts/meta-identity-check.js` and `--selftest` (20 cases)
+- `node scripts/aura-read-gate.js`
+
+**Deploy:** `scripts/install.bat` deployed v0.5.8-136-gb7964ba-dev to every client folder.
+
+**Isolation:** these commits were made directly on the milestone branch, not in a temporary worktree. This was the conservative choice for a short follow-up while the user was away, with the orchestrator waiting and no concurrent edits.
+
+### WR-01 (iter 2): Boolean tests on tooltip-data fields that may be secret, before they are screened
+
+**Files modified:** `Display.lua`
+**Commit:** a93726f
+**Applied fix:** `line.leftText` and `line.type` are now read inside an `if type(line) == "table"` block. The old `x and y or nil` form boolean-tested a value that might be secret. The existing `issecretvalue` screens now always run first. A comment records why.
+
+### WR-02 (iter 2): `AppendBlizzardBody` reports success when it appended nothing, so the WR-02 description fallback is skipped
+
+**Files modified:** `Display.lua`
+**Commit:** 4235cc3
+**Status:** fixed: requires human verification
+**Applied fix:**
+- **Count.** `AppendBlizzardBody` counts the lines it adds and returns `appended > 0`.
+- **Effect.** A name-only answer, or one where every line was skipped, now lets `AppendSpellDescription` run.
+- **Comment.** The function comment now states this contract.
+
+### IN-02 (iter 2, optional): Stale doc comments around the tooltip helpers
+
+**Files modified:** `Display.lua`
+**Commit:** ccdfc0f
+**Applied fix:**
+- **`ShowBuffTooltip` header.**
+  - The opts list now reads `showSpellID/showDuration/metaKey/extraLines`. `extraLines` is still passed by the CDMTab dialogs.
+  - The "no type-discriminating branches" claim is replaced by the one meta branch.
+- **`ns:SetTooltipItem` comment.** It now names its only callers: the user path in `ShowBuffTooltip` (a user item icon and the dialog's item preview).
+
+### IN-03 (iter 2, optional): Over-long comment lines
+
+**Files modified:** `CDMTab.lua`, `scripts/meta-identity-check.js`
+**Commit:** b7964ba
+**Applied fix:** The banner comment in `CreateIconFrame` and the R2 header comment are re-wrapped to under 100 columns.
+
+### Skipped: IN-01 (iter 2): A re-hover never re-arms the pending refresh for an item already requested
+
+**File:** `Display.lua:478-485`
+**Reason:** This is out of scope. The orchestrator limited info items to comment-only changes, and IN-01 is a code reorder in `WaitForMetaItemData`. It is rare and corrects itself on the next hover. The review's suggested fix is safe to apply later.
+
 ---
 
 _Fixed: 2026-12-01_
 _Fixer: Claude (gsd-code-fixer)_
-_Iteration: 1_
+_Iteration: 2_
