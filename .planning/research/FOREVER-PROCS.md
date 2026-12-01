@@ -156,7 +156,9 @@ Optional, only if per-stack art is built: `maelstrom_weapon_1.blp` .. `maelstrom
 Taken on the user's behalf on 2026-11-30 while they were away; each picks the conservative option.
 
 - **Rows (Forever only, player's class only, one row per proc, one texture per row, no per-stack art):**
-  - Mage: Clearcasting 12536 `genericarc_05` LeftRight; Missile Barrage 400589 `arcane_missiles`
+  - Mage: Clearcasting 12536 `genericarc_05` LeftRight (the shipped row matches on 11213, the ID the
+    probe saw the CDM item track; 12536 stays the buff and the Wowhead link, execution correction
+    2026-11-30); Missile Barrage 400589 `arcane_missiles`
     LeftRight; Fingers of Frost 400670 `frozen_fingers` LeftRight; Hot Streak 400625 `hot_streak`
     LeftRight scale 0.9 white (SAO's top-stack look).
   - Druid: Omen of Clarity 16870 `natures_grace` LeftRight (the art retail uses for 16870; no form
