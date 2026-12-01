@@ -1447,7 +1447,7 @@ function ns:UpdateMetaReminderLead(key, fields, fieldKeys)
 		if not (type(lead) == "number" and lead > 0) then
 			return false, "Enter a lead time"
 		end
-		if type(entry.duration) == "number" and lead > entry.duration + 1e-6 then
+		if type(entry.duration) == "number" and lead > entry.duration + ns.REMINDER_LEAD_EPSILON then
 			return false, "Lead time cannot be longer than Duration"
 		end
 		entry.leadTime = lead
@@ -1887,6 +1887,12 @@ end
 local REMINDER_LEAD_FRACTION = 0.1
 local REMINDER_LEAD_MIN = 1
 
+-- Phase 99 (WR-03): the one tolerance for "lead time longer than Duration", used by
+-- ns:UpdateMetaReminderLead here and the tracker dialog's lead time validate in CDMTab.lua (read
+-- through ns at call time). Half of FormatDuration's last "%.4f" digit, so a default lead the
+-- dialog shows rounded up (0.99999 shown as "1") still reads back within bounds.
+ns.REMINDER_LEAD_EPSILON = 5e-5
+
 -- Phase 99: the default lead for a reminder with no saved leadTime. On ns because CDMTab.lua's
 -- dialog pre-fills the lead time field with it. Callers pass a positive number.
 function ns:DefaultReminderLead(duration)
@@ -1894,9 +1900,10 @@ function ns:DefaultReminderLead(duration)
 	if lead < REMINDER_LEAD_MIN then
 		lead = REMINDER_LEAD_MIN
 	end
-	-- Never longer than the duration, so the dialog never refuses its own default for a
-	-- sub-second Duration. A running timer's remaining time never exceeds its duration, so
-	-- this changes nothing in the gate.
+	-- Never longer than the duration, so with ns.REMINDER_LEAD_EPSILON absorbing the dialog's
+	-- 4-decimal rounding, the dialog never refuses its own default for a sub-second Duration.
+	-- A running timer's remaining time never exceeds its duration, so this changes nothing in
+	-- the gate.
 	if lead > duration then
 		lead = duration
 	end

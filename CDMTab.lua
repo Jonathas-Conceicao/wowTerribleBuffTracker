@@ -3145,12 +3145,19 @@ local TRACKER_FIELDS = {
 			if d == nil then
 				return false
 			end
+			-- WR-03: FormatDuration's smallest non-zero output is "0.0001", so a shorter Duration's
+			-- default lead would show as "0", which never parses. Refused here, for reminders only.
+			if d < 0.0001 then
+				return false, "Duration must be at least 0.0001s for a reminder"
+			end
 			local ok, msg = ValidateDurationBox(state, "Enter a lead time")
 			if not ok then
 				return ok, msg
 			end
+			-- The engine's tolerance, read through ns at call time (BuffEngine.lua defines it):
+			-- it absorbs the 4-decimal rounding of the default lead this box shows.
 			local lead = ReadDurationBox(state)
-			if type(lead) == "number" and lead > d + 1e-6 then
+			if type(lead) == "number" and lead > d + ns.REMINDER_LEAD_EPSILON then
 				return false, "Lead time cannot be longer than Duration"
 			end
 			return true
