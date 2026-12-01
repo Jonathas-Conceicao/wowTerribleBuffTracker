@@ -735,12 +735,17 @@ overlayEventFrame:SetScript("OnEvent", function(_, event, name)
 	end
 end)
 
--- The CDM settings window's own data change (a spell added, moved or removed) and its close.
+-- The CDM settings window's own data change (a spell added, moved or removed), its open and its
+-- close. The open re-resolves so the Overlays tab's tiles start from the CDM's current entries: an
+-- entry that left the pools without one of the events above is only noticed by a resolve.
 -- Registering an EventRegistry callback is neither a frame method call nor a mixin call on a CDM
 -- frame. The owner is overlayEventFrame: CallbackRegistry keeps one callback per owner per event,
 -- and ns and MergeMode.lua's frame already own these events elsewhere.
 if EventRegistry then
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", function()
+		ns:MarkOverlayResolveDirty()
+	end, overlayEventFrame)
+	EventRegistry:RegisterCallback("CooldownViewerSettings.OnShow", function()
 		ns:MarkOverlayResolveDirty()
 	end, overlayEventFrame)
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnHide", function()
