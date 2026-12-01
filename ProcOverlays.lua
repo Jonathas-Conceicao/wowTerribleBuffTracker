@@ -21,6 +21,8 @@ local overlayCDMTracked = {}
 -- Filled by the same resolve: [key] = true when the overlay matched a CDM item another overlay
 -- had already claimed (first match wins), so its tile can say why it reads as untracked.
 local overlayCDMShadowed = {}
+-- [key] = true for this poll tick while a CDM item holds the overlay's aura. Wiped, never reassigned.
+local presentNow = {}
 
 ---------------------------------------------------------------------------------------------------
 -- Geometry (PROC-03), transcribed from Blizzard_FrameXML/SpellActivationOverlay.lua, where
@@ -366,10 +368,185 @@ local function PlaceArt(frame, simple, scale, path, r, g, b, a)
 	frame.flipV = V_FLIPPED[simple] == true
 end
 
+-- Duration indicator (PROC-05). Each art frame owns a lazily made StatusBar "shade": the same art,
+-- darkened, filling over the ELAPSED part of the aura. The CDM item frame is read by field only
+-- (cooldownID, auraDataCached); the secret expirationTime goes straight to SetMinMaxValues and is
+-- never compared, summed or concatenated. No timer-duration, aura-duration, cooldown or curve call.
+--
+-- down = Reverse is user-verified in combat on Forever (PROC-STACKS-PROBE); up, left and right are
+-- inferred and checked in Phase 102. One table, so a wrong guess is a one-line flip.
+local DRAIN = {
+	down = { vertical = true, reverse = true },
+	up = { vertical = true, reverse = false },
+	right = { vertical = false, reverse = false },
+	left = { vertical = false, reverse = true },
+}
+local SHADE = 0.22
+local DRAIN_INTERVAL = 0.04
+local PREVIEW_LOOP = 6
+
+-- All wiped, never reassigned. itemByKey: the CDM item frame matched to the overlay (a reference
+-- only, nothing written on it); itemIDByKey: the cooldownID it was matched under; startByKey: t0;
+-- cachedByKey: the last auraDataCached table reference; drainActive: keys whose shade is drawing.
+local itemByKey = {}
+local itemIDByKey = {}
+local startByKey = {}
+local cachedByKey = {}
+local drainActive = {}
+local previouslyPresent = {}
+local drainCount = 0
+local drainElapsed = 0
+local previewing = false
+local previewStart = 0
+local drainFrame = CreateFrame("Frame")
+
+-- The mirrored half inverts the fill direction on its flipped axis (art space, RESEARCH A3).
+local function ShadeReverse(frame, indicator)
+	local d = DRAIN[indicator]
+	local reverse = d.reverse
+	if d.vertical then
+		if frame.flipV then
+			reverse = not reverse
+		end
+	elseif frame.flipH then
+		reverse = not reverse
+	end
+	return reverse
+end
+
+local function EnsureShade(frame)
+	local bar = frame.shade
+	if not bar then
+		bar = CreateFrame("StatusBar", nil, frame)
+		bar:SetAllPoints(frame)
+		bar:SetFrameLevel(frame:GetFrameLevel() + 1)
+		frame.shade = bar
+	end
+	return bar
+end
+
+-- Whether a StatusBar keeps the fill's texcoords across value changes is unverified (RESEARCH A2).
+-- If Phase 102 shows the mirrored half draining over the wrong region, the documented fallback is to
+-- hide the shade on the flipped half only.
+local function ApplyShade(frame, indicator)
+	if not indicator then
+		if frame.shade then
+			frame.shade:Hide()
+		end
+		return
+	end
+	local bar = EnsureShade(frame)
+	bar:SetStatusBarTexture(frame.artPath)
+	local fill = bar:GetStatusBarTexture()
+	fill:SetDesaturated(true)
+	fill:SetVertexColor(SHADE, SHADE, SHADE, frame.artAlpha or 1)
+	local left, right, top, bottom = 0, 1, 0, 1
+	if frame.flipV then
+		top, bottom = 1, 0
+	end
+	if frame.flipH then
+		left, right = 1, 0
+	end
+	fill:SetTexCoord(left, right, top, bottom)
+	bar:SetOrientation(DRAIN[indicator].vertical and "VERTICAL" or "HORIZONTAL")
+	local reverse = ShadeReverse(frame, indicator)
+	if bar.SetFillStyle and Enum and Enum.StatusBarFillStyle then
+		bar:SetFillStyle(reverse and Enum.StatusBarFillStyle.Reverse or Enum.StatusBarFillStyle.Standard)
+	else
+		bar:SetReverseFill(reverse)
+	end
+	bar:SetMinMaxValues(0, 1)
+	bar:SetValue(0)
+	bar:Show()
+end
+
+-- Real presence wins over the preview. A key with a readable aura drains from t0 to the aura's
+-- expiration; a recycled pool frame (cooldownID changed) never drives the wrong overlay.
+local function DrainTick(_, elapsed)
+	drainElapsed = drainElapsed + elapsed
+	if drainElapsed < DRAIN_INTERVAL then
+		return
+	end
+	drainElapsed = 0
+	local now = GetTime()
+	for key in pairs(drainActive) do
+		local slots = artFrames[key]
+		if slots then
+			local item = itemByKey[key]
+			if presentNow[key] and item then
+				local cid = item.cooldownID
+				if not issecretvalue(cid) and cid == itemIDByKey[key] then
+					local cached = item.auraDataCached
+					if not issecretvalue(cached) and ns:CanReadTable(cached) then
+						if cached ~= cachedByKey[key] then
+							if cachedByKey[key] ~= nil then
+								startByKey[key] = now
+							end
+							cachedByKey[key] = cached
+						end
+						local expiration = cached.expirationTime
+						if issecretvalue(expiration) or expiration ~= nil then
+							local noDuration = false
+							if not issecretvalue(expiration) then
+								noDuration = expiration == 0 or expiration <= startByKey[key]
+							end
+							for i = 1, 2 do
+								local frame = slots[i]
+								local shade = frame and frame.shade
+								if shade and shade:IsShown() then
+									if noDuration then
+										shade:Hide()
+									else
+										shade:SetMinMaxValues(startByKey[key], expiration)
+										shade:SetValue(now)
+									end
+								end
+							end
+						end
+					end
+				end
+			elseif previewing and not presentNow[key] then
+				for i = 1, 2 do
+					local frame = slots[i]
+					local shade = frame and frame.shade
+					if shade and shade:IsShown() then
+						shade:SetMinMaxValues(0, PREVIEW_LOOP)
+						shade:SetValue((now - previewStart) % PREVIEW_LOOP)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function UpdateDrain()
+	if drainCount > 0 then
+		if not drainFrame:GetScript("OnUpdate") then
+			drainElapsed = DRAIN_INTERVAL
+			drainFrame:SetScript("OnUpdate", DrainTick)
+		end
+	elseif drainFrame:GetScript("OnUpdate") then
+		drainFrame:SetScript("OnUpdate", nil)
+	end
+end
+
+local function SetDrainActive(key, on)
+	if on then
+		if not drainActive[key] then
+			drainActive[key] = true
+			drainCount = drainCount + 1
+		end
+	elseif drainActive[key] then
+		drainActive[key] = nil
+		drainCount = drainCount - 1
+	end
+	UpdateDrain()
+end
+
 -- Draws the overlay at its position and scale. Plays Blizzard's proc sound once per key on the
--- not-shown -> shown edge (one sound for both halves of a complex position). Safe to call again
--- while shown: it re-applies the geometry and makes no sound.
-function ns:ShowOverlayArt(key)
+-- not-shown -> shown edge unless silent (one sound for both halves of a complex position). Safe to
+-- call again while shown: it re-applies the geometry and makes no sound.
+function ns:ShowOverlayArt(key, silent)
 	local entry = ns.db and ns.db.overlays and ns.db.overlays[key]
 	if not entry then
 		return
@@ -382,6 +559,7 @@ function ns:ShowOverlayArt(key)
 	local r, g, b = ns:OverlayColor(entry)
 	local a = row.defaultAlpha or 1
 	local slots = SlotsFor(key)
+	local indicator = ns:OverlayIndicator(entry)
 	for i = 1, 2 do
 		local simple = parts[i]
 		local frame = slots[i]
@@ -391,6 +569,7 @@ function ns:ShowOverlayArt(key)
 				slots[i] = frame
 			end
 			PlaceArt(frame, simple, scale, path, r, g, b, a)
+			ApplyShade(frame, indicator)
 			if frame.animOut then
 				-- In case it is fading out: Blizzard stops the fade and shows it again. The fade
 				-- paused the pulse, so a frame still on screen resumes it.
@@ -407,12 +586,16 @@ function ns:ShowOverlayArt(key)
 			if frame.animOut then
 				frame.animOut:Stop()
 			end
+			if frame.shade then
+				frame.shade:Hide()
+			end
 			frame:Hide()
 		end
 	end
+	SetDrainActive(key, indicator ~= nil)
 	if not shownKeys[key] then
 		shownKeys[key] = true
-		if SOUNDKIT and SOUNDKIT.UI_POWER_AURA_GENERIC then
+		if not silent and SOUNDKIT and SOUNDKIT.UI_POWER_AURA_GENERIC then
 			PlaySound(SOUNDKIT.UI_POWER_AURA_GENERIC)
 		end
 	end
@@ -422,6 +605,7 @@ end
 -- through TBTProcOverlayFrame:ReleaseOverlay. A fallback frame just hides.
 function ns:HideOverlayArt(key)
 	shownKeys[key] = nil
+	SetDrainActive(key, false)
 	local slots = artFrames[key]
 	if not slots then
 		return
@@ -477,7 +661,6 @@ local POLL_INTERVAL = 0.1
 -- so the CDM tab is refreshed only when the tile status actually changed.
 local cooldownIDToKey = {}
 local seenCooldownIDs = {}
-local presentNow = {}
 local previousTracked = {}
 
 local resolveDirty = true
@@ -690,6 +873,8 @@ local function PollTick(_, elapsed)
 						local instance = item.auraInstanceID
 						if issecretvalue(instance) or instance ~= nil then
 							presentNow[key] = true
+							itemByKey[key] = item
+							itemIDByKey[key] = cooldownID
 						end
 					elseif not seenCooldownIDs[cooldownID] then
 						-- A cooldownID the last resolve never saw: the CDM's pool changed.
@@ -700,12 +885,33 @@ local function PollTick(_, elapsed)
 		end
 	end
 
+	-- Presence edges: a key newly present restarts t0; a key no longer present drops its item state.
+	local now = GetTime()
+	for key in pairs(presentNow) do
+		if not previouslyPresent[key] then
+			startByKey[key] = now
+			cachedByKey[key] = nil
+		end
+	end
+	for key in pairs(previouslyPresent) do
+		if not presentNow[key] then
+			itemByKey[key] = nil
+			itemIDByKey[key] = nil
+			startByKey[key] = nil
+			cachedByKey[key] = nil
+		end
+	end
+	wipe(previouslyPresent)
+	for key in pairs(presentNow) do
+		previouslyPresent[key] = true
+	end
+
 	local activeSection = ns.OVERLAY_SECTION_KEY
 	for key, entry in pairs(overlays) do
-		local wanted = entry.section == activeSection and presentNow[key] == true
+		local wanted = entry.section == activeSection and (presentNow[key] == true or previewing)
 		if wanted then
 			if not shownKeys[key] then
-				ns:ShowOverlayArt(key)
+				ns:ShowOverlayArt(key, previewing and not presentNow[key])
 			end
 		elseif shownKeys[key] then
 			ns:HideOverlayArt(key)
@@ -726,6 +932,19 @@ local function UpdatePoll()
 	else
 		pollFrame:SetScript("OnUpdate", nil)
 	end
+end
+
+-- Preview (PROC-07): while on, every overlay in the active section shows in its current look with a
+-- looping fake drain and no sound. The CDM settings window drives it. Not ns.previewTimers, which
+-- belongs to the buff trackers.
+function ns:SetOverlayPreview(on)
+	on = on and true or false
+	if on == previewing then
+		return
+	end
+	previewing = on
+	previewStart = GetTime()
+	ns:RefreshOverlays()
 end
 
 -- Marks the cooldownID cache stale; the next tick re-resolves it.
@@ -759,7 +978,7 @@ function ns:RefreshOverlays()
 			ns:HideOverlayArt(key)
 		else
 			-- Re-applies position and scale to art already up.
-			ns:ShowOverlayArt(key)
+			ns:ShowOverlayArt(key, true)
 		end
 	end
 	local anyActive = false
@@ -823,6 +1042,11 @@ function ns:RemoveOverlay(key)
 		return
 	end
 	ns:HideOverlayArt(key)
+	itemByKey[key] = nil
+	itemIDByKey[key] = nil
+	startByKey[key] = nil
+	cachedByKey[key] = nil
+	previouslyPresent[key] = nil
 	overlays[key] = nil
 	overlayCDMTracked[key] = nil
 	overlayCDMShadowed[key] = nil
@@ -920,6 +1144,7 @@ if EventRegistry then
 		ns:MarkOverlayResolveDirty()
 	end, overlayEventFrame)
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnHide", function()
+		ns:SetOverlayPreview(false)
 		ns:MarkOverlayResolveDirty()
 	end, overlayEventFrame)
 end
