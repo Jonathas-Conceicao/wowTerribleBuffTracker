@@ -34,6 +34,7 @@ WoW Midnight addon (version 12.0 and up) for tracking buff/cooldown timers manua
 - `scripts/release.bat` — tags and pushes a release (GitHub Actions handles packaging)
 - `scripts/aura-read-gate.js` — static proof that every aura API reference sits inside an allowlisted reader (DTRK-06); `--selftest` runs its fixtures
 - `scripts/migrate-dryrun.js` — dry-runs the ADDON_LOADED defaults and schema migrations against a real SavedVariables file; `--selftest` runs its fixtures
+- `scripts/overlay-art-check.js` — proves ProcOverlays.lua's ns.OVERLAY_ART file rows and the shipped Media/Textures/overlay_* files match one-to-one; `--selftest` runs its fixtures
 - `scripts/png2blp.js` — converts the `Media/Source` PNGs into the uncompressed BLPs in `Media/Textures`; regenerating must leave `git status --short Media/` empty
 - `scripts/reminders-doc-check.js` — proves docs/REMINDERS.md and the reminder table in Providers.lua list the same IDs per client (DOC-07); `--selftest` runs its fixtures
 - `docs/REMINDERS.md` — human-review list of every built-in reminder: one table for Forever and one for retail, sorted by class, with Wowhead links; never shipped (ignored by `.pkgmeta`). Candidates left out and in-game verification status are tracked internally in `.planning/research/REMINDERS-NOT-INCLUDED.md`

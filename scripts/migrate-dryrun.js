@@ -1551,6 +1551,18 @@ TerribleBuffTrackerDB = {
 }
 `;
 
+// Fixture O: overlay records carrying every Phase 95 appearance field, and one carrying none.
+const FIXTURE_O = `
+TerribleBuffTrackerDB = {
+	["schemaVersion"] = 12,
+	["overlays"] = {
+		["userOverlay:400589"] = { ["spellID"] = 400589, ["section"] = "overlays", ["layoutOrder"] = 1, ["art"] = "placeholder", ["color"] = { ["r"] = 0.2, ["g"] = 0.4, ["b"] = 1 }, ["scale"] = 1.5, ["position"] = "LeftRight", ["indicator"] = "down", ["hideBuff"] = true },
+		["userOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 2 },
+	},
+	["trackedBuffs"] = {},
+}
+`;
+
 // Deep, order-sensitive serialisation of a parsed value, for byte-for-byte comparison.
 function canon(v) {
   if (v instanceof Map) return '{' + [...v.entries()].map(([k, x]) => JSON.stringify(k) + ':' + canon(x)).join(',') + '}';
@@ -1582,6 +1594,23 @@ function caseN(expect) {
   expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
   migrate(db, []);
   expect(canon(db.get('overlays')) === before, 'overlays changed on a second login');
+}
+
+// Case O: Phase 95 appearance fields survive two logins untouched, and a record without them
+// gains none.
+function caseO(expect) {
+  const db = parse(FIXTURE_O);
+  const ov = db.get('overlays');
+  const before = canon(ov);
+  const log = [];
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, `overlays changed on login 1: ${before} -> ${canon(db.get('overlays'))}`);
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, 'overlays changed on login 2');
+  const plain = ov.get('userOverlay:11213');
+  expect(canon(plain) === '{"spellID":11213,"section":"overlays","layoutOrder":2}', `plain overlay stamped: ${canon(plain)}`);
+  const touched = log.filter(line => /overlay/i.test(line));
+  expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
 }
 
 function selftest() {
@@ -1621,6 +1650,7 @@ function selftest() {
   runCase('v9 -> v11 chain: an absent buff becomes a reminder whose cast rule becomes alternatives', caseL);
   runCase('client-written file with racial trackers -> v12', caseM);
   runCase('overlays: seeded when absent, untouched when present', caseN);
+  runCase('overlays: appearance fields survive two logins, none stamped', caseO);
 
   if (failures === 0) {
     console.log(`SELFTEST PASS (${caseCount} cases)`);
