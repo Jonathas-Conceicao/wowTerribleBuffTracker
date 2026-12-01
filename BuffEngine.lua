@@ -1419,7 +1419,8 @@ end
 -- alternatives, cast ID, kind, key or label, never re-keys and never converts the built-in into a
 -- user kind: everything else still comes from the class-buff table (ns:ApplyMetaReminderDef,
 -- which leaves leadTime alone). A lead longer than the duration is refused, not clamped; the
--- bound is > rather than >= so the default for a 1s duration (exactly 1s) is never refused.
+-- bound is lead > duration + ns.REMINDER_LEAD_EPSILON, so a lead equal to the duration (the
+-- default for any duration of 1s or less) is accepted, including when the dialog rounded it.
 -- Returns true, key on success or false, reason on refusal -- a refusal never writes anything.
 function ns:UpdateMetaReminderLead(key, fields, fieldKeys)
 	local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
@@ -1874,7 +1875,7 @@ end
 -- false = present, unknown or its timer running, so it hides. Phase 57.2-05: a running timer
 -- means the buff is up, so the reminder hides while it runs -- except in its last stretch:
 -- REMINDER_LEAD_FRACTION of the buff's duration, never less than REMINDER_LEAD_MIN seconds (user
--- request, 2026-09-30). Inside that window the gate is true while the timer still runs, so
+-- request, 2026-09-30) and, since Phase 99, never more than the duration itself. Inside that window the gate is true while the timer still runs, so
 -- Display draws the reminder through its live-timer branch: the buff's own remaining time, as
 -- a sweep and countdown, on a clickable reminder. The timer's duration is the aura's real one
 -- whenever ns:RefreshAuraStates could read it (57.2-05 sync), the typed one otherwise. An

@@ -3070,9 +3070,9 @@ local TRACKER_FIELDS = {
 		-- Phase 99 (LEAD-01, LEAD-02): how long before a reminder's buff ends the reminder shows,
 		-- right under Duration and typed like it. Reminders only, user and class-buff: only a
 		-- reminder has a lead window. With no saved lead time the box shows the default
-		-- (ns:DefaultReminderLead, 10% of Duration, at least 1s) and follows Duration until the
-		-- user types in it; on confirm that shown value is saved like a typed one. A saved lead
-		-- time is the user's and is never replaced by the default.
+		-- (ns:DefaultReminderLead, 10% of Duration, at least 1s, at most Duration) and follows
+		-- Duration until the user types in it; on confirm that shown value is saved like a typed
+		-- one. A saved lead time is the user's and is never replaced by the default.
 		id = "leadTime",
 		entryKey = "leadTime",
 		tab = "general",
