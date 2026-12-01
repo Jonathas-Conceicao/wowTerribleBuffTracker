@@ -2,9 +2,9 @@
 gsd_state_version: 1.0
 milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
-status: planning
+status: ready_to_execute
 last_updated: "2026-11-30"
-last_activity: 2026-11-30 — Roadmap created (Phases 94-103)
+last_activity: 2026-11-30 — Phase 96 planned (4 plans, 3 waves)
 progress:
   total_phases: 10
   completed_phases: 0
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 95 of 94-103 (Overlay Appearance, Duration Indicator and Preview) — executed, human verification pending
-Plan: 4 of 4 complete (95-01..04); PROC-11 kept (Merge Mode publish skip)
-Status: Phase 95 human_needed (in-game checks listed in 95-VERIFICATION.md, deferred to Phase 102); Phase 94 likewise; next Phase 96
-Last activity: 2026-11-30 — Roadmap created (Phases 94-103)
+Phase: 96 of 94-103 (Forever Suggested Procs) — planned, ready to execute
+Plan: 0 of 4 complete (96-01..04 planned, 3 waves); plan checker: 0 blockers, its 4 warnings fixed in the plans
+Status: Phase 96 ready to execute (`/gsd-execute-phase 96`); Phases 94 and 95 human_needed (in-game checks deferred to Phase 102)
+Last activity: 2026-11-30 — Phase 96 planned autonomously (decisions in FOREVER-PROCS.md "Decisions (Phase 96 planning, autonomous)")
 
 Next: Phase 94, Overlays Tab and Custom Overlays (`/gsd-plan-phase 94`). 10 phases: 94-100 features,
 101 Cleanup, 102 Testing Pass, 103 Release Review (ART-01 ships the user's art there).
