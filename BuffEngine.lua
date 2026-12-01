@@ -1894,6 +1894,12 @@ function ns:DefaultReminderLead(duration)
 	if lead < REMINDER_LEAD_MIN then
 		lead = REMINDER_LEAD_MIN
 	end
+	-- Never longer than the duration, so the dialog never refuses its own default for a
+	-- sub-second Duration. A running timer's remaining time never exceeds its duration, so
+	-- this changes nothing in the gate.
+	if lead > duration then
+		lead = duration
+	end
 	return lead
 end
 
