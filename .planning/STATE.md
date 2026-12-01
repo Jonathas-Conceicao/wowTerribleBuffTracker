@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 ## Current Position
 
 Phase: 100 of 94-103 (Meta Tracker Identity) — executing
-Plan: 1 of 2 done (100-01 meta predicate + shared meta tooltip helper complete; 100-02 CDM tab banner per tile + tooltip routing next)
+Plan: 2 of 2 done (100-01 meta predicate + shared meta tooltip helper; 100-02 CDM tab banner per meta tile + tooltip routing; in-game checks deferred to Phase 102)
 Status: Phases 94, 95, 96, 97, 98 and 99 human_needed (in-game checks deferred to Phase 102); Phase 100 planned
 Phase 100 planning note: planned autonomously with the user AFK. Decision taken on the user's behalf: meta tooltips are built by hand (header, one-liner, Blizzard's body appended from C_TooltipInfo fail-safe, then TBT's ID lines via a shared ns:AddSpellIDLines), since no API places a header above a SetSpellByID/SetItemByID body. UI-SPEC gate skipped (CONTEXT fixes the look; earlier UI phases had none)
 Phase 99 note: planned and executed autonomously with the user AFK. Decisions taken on the user's behalf: a lead time longer than Duration disables Save (not clamped; limit is lead > duration); permanent (duration 0) class-buff reminders get no Edit entry; "already tracked" for Suggested includes Not Displayed; a pre-phase user reminder edited and saved stores the shown default. 7 in-game checks deferred to Phase 102 (99-VERIFICATION.md)
