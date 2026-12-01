@@ -3127,10 +3127,9 @@ local TRACKER_FIELDS = {
 			if type(d) == "number" and d > 0 then
 				newText = FormatDuration(ns:DefaultReminderLead(d))
 			end
-			-- The box holds 6 letters; a longer suggestion is dropped, never truncated.
-			if #newText > 6 then
-				newText = ""
-			end
+			-- Text this field writes itself is never truncated: the limit is raised to fit it, as
+			-- PrefillDurationBox does for a long saved value (ResetDurationBox restores 6).
+			state.editBox:SetMaxLetters(math.max(6, #newText))
 
 			state.suggestionText = newText ~= "" and newText or nil
 			if newText ~= text then
