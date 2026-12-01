@@ -198,10 +198,31 @@ const inputs = process.argv.length > 2
 	: fs.readdirSync(srcDir).filter((f) => /\.png$/i.test(f)).map((f) => path.join(srcDir, f));
 if (inputs.length === 0) fail("no PNGs found in " + srcDir);
 
+// Blizzard's retail spell-activation overlay BLPs, as redistributed by SpellActivationOverlay
+// (MIT, https://github.com/ennvina/spellactivationoverlay). They ship byte-identical with no PNG
+// source and are never generated here: no warning for them, and no PNG may overwrite one.
+// scripts/overlay-art-check.js proves this list equals the shipped overlay_ BLPs.
+const SOURCELESS_BLPS = new Set([
+	"overlay_genericarc_05",
+	"overlay_arcane_missiles",
+	"overlay_frozen_fingers",
+	"overlay_hot_streak",
+	"overlay_natures_grace",
+	"overlay_serendipity",
+	"overlay_raging_blow",
+	"overlay_daybreak",
+	"overlay_white_tiger",
+	"overlay_maelstrom_weapon",
+	"overlay_nightfall",
+	"overlay_impact",
+]);
+
 const outName = (input) => path.basename(input).replace(/\.png$/i, ".blp");
 const seen = new Map();
 for (const input of inputs) {
 	const key = outName(input).toLowerCase();
+	if (SOURCELESS_BLPS.has(key.replace(/\.blp$/, "")))
+		fail(input + " would overwrite " + outName(input) + ", a shipped SpellActivationOverlay BLP with no PNG source");
 	if (seen.has(key)) fail(seen.get(key) + " and " + input + " both write " + outName(input));
 	seen.set(key, input);
 }
@@ -224,6 +245,8 @@ const sources = new Set(
 		.map((f) => f.replace(/\.png$/i, "").toLowerCase()),
 );
 for (const f of fs.readdirSync(outDir)) {
-	if (/\.blp$/i.test(f) && !sources.has(f.replace(/\.blp$/i, "").toLowerCase()))
+	if (!/\.blp$/i.test(f)) continue;
+	const base = f.replace(/\.blp$/i, "").toLowerCase();
+	if (!SOURCELESS_BLPS.has(base) && !sources.has(base))
 		console.warn("WARNING: " + path.join("Media", "Textures", f) + " has no matching PNG in Media/Source");
 }
