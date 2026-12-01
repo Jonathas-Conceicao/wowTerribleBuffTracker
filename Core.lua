@@ -606,6 +606,23 @@ function ns:IsMetaOverlayKey(key)
 	return ns:KeyKind(key) == ns.KIND.META_OVERLAY
 end
 
+-- Phase 100 (MTRK-01/02): the four kinds a Suggested section places. A tracker is meta when its
+-- key's kind is in this set, never because its key appears in a list; typed input (the user kinds)
+-- is never meta.
+ns.META_KINDS = {
+	[ns.KIND.META_SKILL] = true,
+	[ns.KIND.META_ITEM] = true,
+	[ns.KIND.META_REMINDER] = true,
+	[ns.KIND.META_OVERLAY] = true,
+}
+
+-- True for a key of any meta kind, false for a user kind, nil or anything malformed. On ns because
+-- Display.lua and CDMTab.lua both call it.
+function ns:IsMetaKey(key)
+	local kind = ns:KeyKind(key)
+	return kind ~= nil and ns.META_KINDS[kind] == true
+end
+
 -- The numeric spell ID an overlay key (either kind) names, or nil.
 function ns:OverlayKeySpellID(key)
 	return ns:KeyNumericID(key, ns.KIND.USER_OVERLAY) or ns:KeyNumericID(key, ns.KIND.META_OVERLAY)
