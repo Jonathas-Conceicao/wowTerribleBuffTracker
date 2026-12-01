@@ -599,6 +599,9 @@ function ns:RefreshMergeShownSlots()
 		-- entry's own cdmShown stamp says which ones Blizzard's moved frames are drawing. Nothing
 		-- is drawn from the entry itself, so nothing is drawn twice.
 		local publishWhole = def.cdmCategoryName == "TrackedBuff"
+		-- PROC-11 hides the buff's own icon or bar only: an Essential/Utility cooldown that shares
+		-- the overlay's spell (or lists it as linked) keeps its slot.
+		local buffContainer = publishWhole or def.cdmCategoryName == "TrackedBar"
 
 		if slots and shown and #slots > 0 then
 			wipe(shownCooldownIDs)
@@ -668,7 +671,7 @@ function ns:RefreshMergeShownSlots()
 				-- SetAlpha: MergeReanchor rejects it, invisible frames stay hoverable. Never while
 				-- previewing: the user must see the buff to configure it.
 				local hiddenByOverlay = false
-				if not previewing and ns.IsCooldownIDHiddenByOverlay then
+				if not previewing and buffContainer and ns.IsCooldownIDHiddenByOverlay then
 					hiddenByOverlay = ns:IsCooldownIDHiddenByOverlay(entry.cooldownID)
 				end
 				if hiddenByOverlay then
