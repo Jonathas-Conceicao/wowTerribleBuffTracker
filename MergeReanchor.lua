@@ -686,6 +686,23 @@ function ns:ReassertMergedSwipe()
 	end
 end
 
+-- Forever only: re-sets every placed stack frame's text after the CDM refreshed its aura cache.
+-- Called from the end of the deferred shown-slot pass (UNIT_AURA player/target, after the CDM's
+-- synchronous RefreshData swapped auraDataCached); never from a render or an OnUpdate. Allocates
+-- nothing: an unchanged table costs one read and one IsShown, and no SetText. On ns because
+-- MergeMode.lua calls it.
+function ns:RefreshMergedStacks()
+	if ns.CLIENT_IS_FOREVER ~= true then
+		return
+	end
+	for itemFrame in pairs(placedOn) do
+		local f = stackFrameOf[itemFrame]
+		if f then
+			UpdateStack(itemFrame, f)
+		end
+	end
+end
+
 -- Called once at the start of ns:UpdateDisplay: opens a new render's attach set.
 function ns:BeginMergedPlacement()
 	renderGen = renderGen + 1

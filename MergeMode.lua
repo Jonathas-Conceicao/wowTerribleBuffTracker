@@ -700,6 +700,8 @@ function ns:RefreshMergeShownSlots()
 	-- This pass runs deferred on the events Blizzard refreshes its cooldown items on, and that
 	-- refresh re-enables the swipe a Show Timer off container turned off (MergeReanchor.lua).
 	pcall(ns.ReassertMergedSwipe, ns)
+	-- Forever stack counts follow the CDM's refreshed aura cache.
+	pcall(ns.RefreshMergedStacks, ns)
 end
 
 -- Un-suppression state, deliberately independent of TBT's own "Edit Mode active" flag in
