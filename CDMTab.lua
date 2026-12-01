@@ -2836,10 +2836,10 @@ local TRACKER_FIELDS = {
 			end
 			-- Phase 94: an overlay lives in ns.db.overlays, its own namespace, so it never
 			-- conflicts with a tracker (ns:FindTrackerConflict would test the cooldown slot for
-			-- this kind). The key is minted by ns:TrackerKey; ns:AddOverlay checks it again.
+			-- this kind). ns:AddOverlay checks it again. Review WR-01: either overlay kind counts,
+			-- so a placed Suggested proc blocks a typed overlay for the same spell.
 			if ns:IsOverlayKind(ctx.kind) then
-				local overlays = ns.db and ns.db.overlays
-				if overlays and overlays[ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)] then
+				if ns:OverlaySpellTaken(spellID) then
 					return false, "Already an overlay for this spell"
 				end
 				return true

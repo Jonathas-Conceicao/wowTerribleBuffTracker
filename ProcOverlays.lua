@@ -1152,10 +1152,26 @@ local MAX_SPELL_ID = 2147483647
 local procSuggestionKeys = {}
 local procSpellResolves = {}
 
+-- Review WR-01: true when either overlay kind already holds this spell. A userOverlay and a
+-- metaOverlay for one spell would both match the same CDM item, and ns:ResolveOverlayCooldownIDs
+-- would hand it to whichever pairs() reached first. Guards new records only: a saved pair that
+-- already exists is kept as it is. On ns because CDMTab.lua calls it too.
+function ns:OverlaySpellTaken(spellID)
+	local overlays = ns.db and ns.db.overlays
+	if not overlays then
+		return false
+	end
+	if overlays[ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)] ~= nil then
+		return true
+	end
+	return overlays[ns:TrackerKey(ns.KIND.META_OVERLAY, spellID)] ~= nil
+end
+
 -- The metaOverlay keys the Overlays tab's Suggested section offers (Phase 96, PROC-08): Forever
--- only, the player's class only, spells that resolve only, never one already placed (in Overlays
--- or Not Displayed). Empty on retail. Called on the CDM tab's render path (each refresh, not per
--- frame): at most a handful of rows per class, keys minted once at load, so it allocates nothing.
+-- only, the player's class only, spells that resolve only, never a spell already held by either
+-- overlay kind (in Overlays or Not Displayed). Empty on retail. Called on the CDM tab's render
+-- path (each refresh, not per frame): at most a handful of rows per class, and the only garbage is
+-- ns:OverlaySpellTaken's two key strings per row of the player's class.
 function ns:ProcSuggestionKeys()
 	wipe(procSuggestionKeys)
 	local overlays = ns.db and ns.db.overlays
@@ -1167,7 +1183,7 @@ function ns:ProcSuggestionKeys()
 		return procSuggestionKeys
 	end
 	for _, row in ipairs(PROC_ROWS) do
-		if row.class == classToken and not overlays[row.key] then
+		if row.class == classToken and not ns:OverlaySpellTaken(row.spellID) then
 			local resolves = procSpellResolves[row.spellID]
 			if not resolves and ns:SpellPreview(row.spellID) ~= nil then
 				resolves = true
@@ -1243,10 +1259,10 @@ function ns:AddOverlay(spellID)
 	then
 		return false, "Enter a spell ID"
 	end
-	local key = ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)
-	if overlays[key] then
+	if ns:OverlaySpellTaken(spellID) then
 		return false, "Already an overlay for this spell"
 	end
+	local key = ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)
 	overlays[key] = {
 		spellID = spellID,
 		section = ns.OVERLAY_SECTION_KEY,
@@ -1278,6 +1294,10 @@ function ns:AddSuggestedOverlay(key, section)
 	if overlays[key] then
 		ns:SetOverlaySection(key, section)
 		return true
+	end
+	-- Review WR-01: a typed userOverlay already holds this spell.
+	if ns:OverlaySpellTaken(spellID) then
+		return false
 	end
 	overlays[key] = {
 		spellID = spellID,
