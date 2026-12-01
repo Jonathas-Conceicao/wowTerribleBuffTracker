@@ -437,7 +437,8 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   2. A stacking buff shows its count (1 or more) and the number follows it as stacks are gained and lost; a non-stacking buff showing "0" is accepted for this milestone
   3. The number is a TBT-owned font string fed from the CDM's own cached aura data; nothing is written to a CDM frame
   4. On retail no TBT stack number appears and the CDM's own stack text is unchanged
-**Plans**: TBD
+**Plans**: 1 plan in 1 wave, executed 2026-11-30 (verification: human_needed, in-game checks deferred to the Testing Pass)
+- [x] 97-01-PLAN.md — TBT-owned stack FontString placed/released with Merge Mode's item frames (Forever only), ns:RefreshMergedStacks from the deferred UNIT_AURA pass, regression gates and deploy
 
 ### Phase 98: Forever Potion Meta-Trackers
 **Goal**: A Forever player can track their best Health, Mana and Rejuvenation Potion and the shared potion cooldown from one tile each
@@ -586,7 +587,7 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
 | 94. Overlays Tab and Custom Overlays | v0.6.0 | 0/TBD | Not started | - |
 | 95. Overlay Appearance, Duration Indicator and Preview | v0.6.0 | 0/TBD | Not started | - |
 | 96. Forever Suggested Procs | v0.6.0 | 4/4 | Executed (human_needed) | 2026-11-30 |
-| 97. Forever Stack Counter | v0.6.0 | 0/TBD | Not started | - |
+| 97. Forever Stack Counter | v0.6.0 | 1/1 | Executed (human_needed) | 2026-11-30 |
 | 98. Forever Potion Meta-Trackers | v0.6.0 | 0/TBD | Not started | - |
 | 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 0/TBD | Not started | - |
 | 100. Meta Tracker Identity | v0.6.0 | 0/TBD | Not started | - |
