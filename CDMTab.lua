@@ -353,15 +353,24 @@ local function CreateIconFrame(parent)
 
 		-- Phase 94: an overlay tile shows its spell (name and ID) and, when no CDM item frame
 		-- tracks it, says so. A second overlay matching a CDM entry another overlay already
-		-- claimed reads as untracked too (first match wins in ProcOverlays.lua), so the grey line
-		-- names that case rather than leave "add it there" as the only advice.
+		-- claimed reads as untracked too (first match wins in ProcOverlays.lua); only for that
+		-- overlay does the grey line name the case, rather than leave "add it there" as the only
+		-- advice.
 		if ns:IsOverlayKey(self.spellID) then
 			ns:ShowBuffTooltip(self, { spellID = ns:OverlayKeySpellID(self.spellID) }, {
 				showSpellID = true,
 			})
 			if not ns:IsOverlayTrackedByCDM(self.spellID) then
 				GameTooltip:AddLine("Not tracked by the Cooldown Manager — add it there", RED_FONT_COLOR:GetRGB())
-				GameTooltip:AddLine("Or another overlay already uses its Cooldown Manager entry", 0.6, 0.6, 0.6, true)
+				if ns:IsOverlayShadowedInCDM(self.spellID) then
+					GameTooltip:AddLine(
+						"Or another overlay already uses its Cooldown Manager entry",
+						0.6,
+						0.6,
+						0.6,
+						true
+					)
+				end
 				GameTooltip:Show()
 			end
 			return

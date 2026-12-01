@@ -18,6 +18,9 @@ local _, ns = ...
 -- Filled by ns:ResolveOverlayCooldownIDs: [key] = true while an active CDM item frame tracks the
 -- overlay's spell. Declared first so ns:IsOverlayTrackedByCDM can answer from the start.
 local overlayCDMTracked = {}
+-- Filled by the same resolve: [key] = true when the overlay matched a CDM item another overlay
+-- had already claimed (first match wins), so its tile can say why it reads as untracked.
+local overlayCDMShadowed = {}
 
 ---------------------------------------------------------------------------------------------------
 -- Geometry (PROC-03), transcribed from Blizzard_FrameXML/SpellActivationOverlay.lua, where
@@ -392,6 +395,7 @@ function ns:ResolveOverlayCooldownIDs()
 	wipe(cooldownIDToKey)
 	wipe(seenCooldownIDs)
 	wipe(overlayCDMTracked)
+	wipe(overlayCDMShadowed)
 
 	local overlays = ns.db and ns.db.overlays
 	local getInfo = C_CooldownViewer and C_CooldownViewer.GetCooldownViewerCooldownInfo
@@ -411,10 +415,15 @@ function ns:ResolveOverlayCooldownIDs()
 							infoHadSecret = false
 							for key, entry in pairs(overlays) do
 								-- First match wins when two overlays name the same CDM item: an item
-								-- drives one overlay, and the other reads as not tracked on its tile.
-								if cooldownIDToKey[cooldownID] == nil and InfoMatches(info, entry.spellID) then
-									cooldownIDToKey[cooldownID] = key
-									overlayCDMTracked[key] = true
+								-- drives one overlay, and the other reads as not tracked on its tile,
+								-- marked shadowed so the tile can say another overlay took the entry.
+								if InfoMatches(info, entry.spellID) then
+									if cooldownIDToKey[cooldownID] == nil then
+										cooldownIDToKey[cooldownID] = key
+										overlayCDMTracked[key] = true
+									else
+										overlayCDMShadowed[key] = true
+									end
 								end
 							end
 							if infoHadSecret and cooldownIDToKey[cooldownID] == nil then
@@ -620,6 +629,7 @@ function ns:RemoveOverlay(key)
 	ns:HideOverlayArt(key)
 	overlays[key] = nil
 	overlayCDMTracked[key] = nil
+	overlayCDMShadowed[key] = nil
 	ns:RefreshOverlays()
 end
 
@@ -647,6 +657,12 @@ end
 -- Overlays tab's tile warning reads it; a change refreshes the tab.
 function ns:IsOverlayTrackedByCDM(key)
 	return overlayCDMTracked[key] == true
+end
+
+-- Whether the overlay matched a CDM item that another overlay claimed first, as of the last
+-- resolve. The tile tooltip names that case only when it is true.
+function ns:IsOverlayShadowedInCDM(key)
+	return overlayCDMShadowed[key] == true
 end
 
 ---------------------------------------------------------------------------------------------------
