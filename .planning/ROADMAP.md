@@ -405,7 +405,11 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   1. Through the same edit flow trackers use, the user sets an overlay's art (a picker over the textures TBT ships), colour, size and position, sees the change on screen, and can change it again later; the values survive a logout/login
   2. With a duration indicator of down, up, left or right, the overlay's art drains in that direction over the aura's real remaining time, in combat included, with no arithmetic on a secret value; with none, the art stays whole until the aura drops
   3. While the CDM settings window is open, every overlay in an active section shows a preview in its current art, colour, size and position without the proc being up; closing the window removes the previews
-**Plans**: TBD
+**Plans**: 4 plans
+- [ ] 95-01-PLAN.md — art registry, appearance fields and accessors, art/colour drawn
+- [ ] 95-02-PLAN.md — overlay edit flow: art/position/indicator dropdowns, size slider, colour picker; preview hooks
+- [ ] 95-03-PLAN.md — duration indicator drain, re-proc restart, shared tick, preview loop
+- [ ] 95-04-PLAN.md — optional PROC-11: hide the buff's CDM item in Merge Mode
 **UI hint**: yes
 
 ### Phase 96: Forever Suggested Procs
