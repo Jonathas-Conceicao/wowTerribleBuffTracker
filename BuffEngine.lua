@@ -1032,17 +1032,21 @@ end
 -- full edit (Phase 54; userReminder since Phase 57.2, so right-click Edit works on a reminder
 -- tile). A bag item (a metaItem with a numeric itemID, Phase 76, BUFFCD-05) opens a buff-only
 -- edit whose commit is ns:UpdateTrackedItemBuff: its other data comes from the item, not from the
--- player. Trinket, Pot, Lust and class-buff reminders still get no Edit entry (54-CONTEXT "Entry
--- point"). Names USER_REMINDER directly rather than ns.REMINDER_KINDS on purpose: the built-in
--- ns.KIND.META_REMINDER (Phase 57.4) is a reminder but is not editable -- its data comes from the
--- class-buff table. Read off the entry's own kind field, never inferred from the key's shape.
+-- player. A class-buff reminder (ns.KIND.META_REMINDER, Phase 57.4) opens a lead-time-only edit
+-- (Phase 99, LEAD-01) whose commit is ns:UpdateMetaReminderLead: every other field of it still
+-- comes from the class-buff table. Only a non-orphan one with a duration above 0 qualifies: an
+-- orphan's def is gone, and a permanent aura (duration 0) has no lead window. Trinket, Pot and
+-- Lust still get no Edit entry (54-CONTEXT "Entry point"). Names USER_REMINDER directly rather
+-- than ns.REMINDER_KINDS on purpose, so the built-in reminder never reaches the full edit. Read
+-- off the entry's own kind field, never inferred from the key's shape.
 -- Exactly three callers: the CDMTab.lua right-click menu, CDMTab.lua dialog.OpenForEdit, and
--- ns:UpdateTrackedBuff, which routes a bag item to the buff-only path before any spell-keyed
--- logic. Nil-safe.
+-- ns:UpdateTrackedBuff, which routes a bag item to the buff-only path and a class-buff reminder
+-- to the lead-only path before any spell-keyed logic. Nil-safe.
 -- Review 80 IN-04: since Phase 80 a built-in class-buff reminder carries up to 18 "Also satisfied
 -- by" IDs (the Forever blessings), while the edit dialog's ns:ParseSpellIDList rejects more than
--- MAX_CAST_RULE_IDS (8, CDMTab.lua). Making a built-in editable, or copying one into a user
--- reminder, needs that cap raised first.
+-- MAX_CAST_RULE_IDS (8, CDMTab.lua). The lead-only edit never reads or validates its
+-- alternatives; a future full edit of a built-in, or a copy into a user reminder, needs that cap
+-- raised first.
 function ns:IsEditableTracker(entry)
 	if entry == nil then
 		return false
@@ -1052,6 +1056,12 @@ function ns:IsEditableTracker(entry)
 		or kind == ns.KIND.USER_CD
 		or kind == ns.KIND.USER_REMINDER
 		or ns:IsBagItemEntry(entry)
+		or (
+			kind == ns.KIND.META_REMINDER
+			and not ns:IsOrphanMetaReminder(entry)
+			and type(entry.duration) == "number"
+			and entry.duration > 0
+		)
 end
 
 -- The key of an existing tracker already occupying spellID's slot within kind's namespace, or
@@ -1403,6 +1413,54 @@ function ns:UpdateTrackedItemBuff(key, fields, fieldKeys)
 	return true, key
 end
 
+-- Phase 99 (LEAD-01): the lead-only commit for a class-buff reminder, shaped like
+-- ns:UpdateTrackedItemBuff. It writes one key, entry.leadTime, and only when fieldKeys lists it
+-- as read (the dialog's "not read means not written" contract). Never writes the duration,
+-- alternatives, cast ID, kind, key or label, never re-keys and never converts the built-in into a
+-- user kind: everything else still comes from the class-buff table (ns:ApplyMetaReminderDef,
+-- which leaves leadTime alone). A lead longer than the duration is refused, not clamped; the
+-- bound is > rather than >= so the default for a 1s duration (exactly 1s) is never refused.
+-- Returns true, key on success or false, reason on refusal -- a refusal never writes anything.
+function ns:UpdateMetaReminderLead(key, fields, fieldKeys)
+	local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
+	if not entry then
+		return false, "This tracker no longer exists"
+	end
+	if entry.trackerType ~= ns.KIND.META_REMINDER or ns:IsOrphanMetaReminder(entry) then
+		return false, "This tracker cannot be edited"
+	end
+	if type(fields) ~= "table" then
+		return false, "This tracker cannot be edited"
+	end
+
+	-- Edit-time only, so a plain boolean, no table.
+	local readLead = false
+	if type(fieldKeys) == "table" then
+		for _, k in ipairs(fieldKeys) do
+			if k == "leadTime" then
+				readLead = true
+			end
+		end
+	end
+	if readLead then
+		local lead = fields.leadTime
+		if not (type(lead) == "number" and lead > 0) then
+			return false, "Enter a lead time"
+		end
+		if type(entry.duration) == "number" and lead > entry.duration then
+			return false, "Lead time cannot be longer than Duration"
+		end
+		entry.leadTime = lead
+	end
+
+	local detail = "reminder"
+	if entry.leadTime ~= nil then
+		detail = "reminder, lead " .. tostring(entry.leadTime) .. "s"
+	end
+	ns:FinishTrackerEdit(key, entry, tostring(entry.label or key), detail)
+	return true, key
+end
+
 -- Phase 74: an edit applies to a cooldown slot's running buff (a userCd or a bag item). Shared by
 -- ns:UpdateTrackedBuff and ns:UpdateTrackedItemBuff. Turning the buff off ends a running buff, so
 -- "off has no effect" holds at once. A changed buff Duration ends it too (the next cast starts it
@@ -1481,6 +1539,10 @@ function ns:UpdateTrackedBuff(oldKey, spellID, duration, fields, fieldKeys)
 	-- re-key it. It takes the buff-only commit instead; the CDMTab confirm handler needs no branch.
 	if ns:IsBagItemEntry(entry) then
 		return ns:UpdateTrackedItemBuff(oldKey, fields, fieldKeys)
+	end
+	-- Phase 99: a class-buff reminder edits its lead time only; the dialog sends no spell ID for it.
+	if entry.trackerType == ns.KIND.META_REMINDER then
+		return ns:UpdateMetaReminderLead(oldKey, fields, fieldKeys)
 	end
 	if type(spellID) ~= "number" or spellID <= 0 then
 		return false, "Invalid spell ID"
