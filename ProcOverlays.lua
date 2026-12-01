@@ -201,6 +201,8 @@ local function ProcRow(class, spellID, art, position, scale, r, g, b)
 		r = r / 255,
 		g = g / 255,
 		b = b / 255,
+		-- Minted once here (Core.lua loads first) so the Suggested listing builds no string.
+		key = ns:TrackerKey(ns.KIND.META_OVERLAY, spellID),
 	}
 	PROC_ROWS[#PROC_ROWS + 1] = row
 	PROC_ROW_BY_SPELLID[spellID] = row
@@ -1144,6 +1146,41 @@ end
 local HIDDEN_SECTION = "hidden"
 local MAX_SPELL_ID = 2147483647
 
+-- Phase 96: the Suggested proc list, wiped and refilled per call, never reassigned; and
+-- [spellID] = true once ns:SpellPreview answered non-nil (spell data does not disappear within a
+-- session; a negative answer is not stored and is asked again next listing).
+local procSuggestionKeys = {}
+local procSpellResolves = {}
+
+-- The metaOverlay keys the Overlays tab's Suggested section offers (Phase 96, PROC-08): Forever
+-- only, the player's class only, spells that resolve only, never one already placed (in Overlays
+-- or Not Displayed). Empty on retail. Called on the CDM tab's render path (each refresh, not per
+-- frame): at most a handful of rows per class, keys minted once at load, so it allocates nothing.
+function ns:ProcSuggestionKeys()
+	wipe(procSuggestionKeys)
+	local overlays = ns.db and ns.db.overlays
+	if ns.CLIENT_IS_FOREVER ~= true or not overlays then
+		return procSuggestionKeys
+	end
+	local _, classToken = UnitClass("player")
+	if issecretvalue(classToken) or type(classToken) ~= "string" then
+		return procSuggestionKeys
+	end
+	for _, row in ipairs(PROC_ROWS) do
+		if row.class == classToken and not overlays[row.key] then
+			local resolves = procSpellResolves[row.spellID]
+			if not resolves and ns:SpellPreview(row.spellID) ~= nil then
+				resolves = true
+				procSpellResolves[row.spellID] = true
+			end
+			if resolves then
+				procSuggestionKeys[#procSuggestionKeys + 1] = row.key
+			end
+		end
+	end
+	return procSuggestionKeys
+end
+
 -- Re-evaluates which overlays may draw (only the active section, PROC-06), marks the presence
 -- cache stale, and starts or stops the poll. Safe before ADDON_LOADED (no ns.db yet).
 function ns:RefreshOverlays()
@@ -1216,6 +1253,41 @@ function ns:AddOverlay(spellID)
 		layoutOrder = ns:NextOverlayLayoutOrder(ns.OVERLAY_SECTION_KEY),
 	}
 	ns:RefreshOverlays()
+	return true
+end
+
+-- Places a Forever class proc from the Overlays tab's Suggested section (Phase 96, PROC-08): the
+-- only producer of metaOverlay keys (typed input stays ns:AddOverlay, userOverlay). Accepts only a
+-- metaOverlay key whose spell has a registered ProcRow on this client (retail has none) and only
+-- the two overlay sections. Writes a bare { spellID, section, layoutOrder } record: art, position,
+-- scale and colour come from the row at read time and are never stamped, so re-placing after
+-- Remove restores the row defaults. A key already placed (a stale tile) is moved instead of
+-- duplicated. Returns ok.
+function ns:AddSuggestedOverlay(key, section)
+	local overlays = ns.db and ns.db.overlays
+	if not overlays or not ns:IsMetaOverlayKey(key) then
+		return false
+	end
+	local spellID = ns:OverlayKeySpellID(key)
+	if not spellID or not PROC_ROW_BY_SPELLID[spellID] then
+		return false
+	end
+	if section ~= ns.OVERLAY_SECTION_KEY and section ~= HIDDEN_SECTION then
+		return false
+	end
+	if overlays[key] then
+		ns:SetOverlaySection(key, section)
+		return true
+	end
+	overlays[key] = {
+		spellID = spellID,
+		section = section,
+		layoutOrder = ns:NextOverlayLayoutOrder(section),
+	}
+	ns:RefreshOverlays()
+	if ns.QueueMergeShownSlots then
+		ns:QueueMergeShownSlots()
+	end
 	return true
 end
 
