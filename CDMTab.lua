@@ -580,8 +580,9 @@ local function CreateIconFrame(parent)
 					end)
 				end
 				-- userBuff, userCd, userReminder (EDIT-01, Phase 57.2) and, since Phase 76, a bag
-				-- item moved out of Suggested (BUFFCD-05, a buff-only edit) get Edit; Lust, trinket,
-				-- pot and class-buff reminders do not. A Suggested tile never reaches this menu: the
+				-- item moved out of Suggested (BUFFCD-05, a buff-only edit) get Edit, and since Phase
+				-- 99 (LEAD-01) so does a class-buff reminder with a duration (a lead-time-only
+				-- edit); Lust, trinket and pot do not. A Suggested tile never reaches this menu: the
 				-- sectionName == "suggested" branch above builds its own menu and returns first
 				-- (BUFFCD-06).
 				-- Reached through the ns field, not a file-local -- CreateIconFrame is declared
@@ -2304,6 +2305,14 @@ local function NotItemField(_, ctx)
 	return ctx.kind ~= ns.KIND.META_ITEM
 end
 
+-- The duration box's enabled() hook: greyed for a bag item (Phase 76, as NotItemField) and for a
+-- class-buff reminder (Phase 99, LEAD-01): its duration comes from the class-buff table and is
+-- shown as context for the lead time and its bound. Greyed means read but not validated, and
+-- ns:UpdateMetaReminderLead never writes it. Declared above TRACKER_FIELDS (upvalue order).
+local function DurationFieldEnabled(_, ctx)
+	return ctx.kind ~= ns.KIND.META_ITEM and ctx.kind ~= ns.KIND.META_REMINDER
+end
+
 -- Phase 94 (PROC-02): the visible() hook of every field an overlay has no use for. An overlay is
 -- the Spell ID box, its preview and the Cooldown Manager note, nothing else: it is drawn while the
 -- CDM has the aura up, so it has no duration, load, ranks, aura ID or cast rule. Always true for
@@ -2697,6 +2706,9 @@ end
 local TRACKER_FIELDS = {
 	{
 		id = "spellPreview",
+		-- Phase 99: shown in a class-buff reminder's lead-only edit (display only; it reads the
+		-- spellID box, which OpenForEdit still prefills).
+		metaReminder = true,
 		build = function(row, y, onChange, dialog)
 			local hover = CreateFrame("Frame", nil, row)
 			hover:SetSize(PORTRAIT_SIZE, PORTRAIT_SIZE)
@@ -2966,8 +2978,10 @@ local TRACKER_FIELDS = {
 		entryKey = "duration",
 		tab = "general",
 		-- Phase 76: a bag item shows its game cooldown here, greyed; the item path never writes it.
-		enabled = NotItemField,
+		-- Phase 99: greyed too for a class-buff reminder, shown as context for its lead time.
+		enabled = DurationFieldEnabled,
 		visible = NotOverlayField,
+		metaReminder = true,
 		build = function(row, y, onChange, dialog)
 			local label, box, nextY = BuildDurationRow(row, y, onChange, 16)
 
@@ -3062,6 +3076,7 @@ local TRACKER_FIELDS = {
 		id = "leadTime",
 		entryKey = "leadTime",
 		tab = "general",
+		metaReminder = true,
 		visible = function(_, ctx)
 			return ns.REMINDER_KINDS[ctx.kind] == true
 		end,
@@ -3557,12 +3572,14 @@ local ADD_TITLE_BY_CATEGORY = {
 
 -- The edit dialog's title by the saved entry's kind (only ns:IsEditableTracker kinds open it,
 -- which since Phase 76 includes a bag item: a metaItem with a numeric itemID; Trinket and Pot
--- never open it). Beside ADD_TITLE_BY_CATEGORY for the same reason: above CreateAddDialog, read
--- on open only.
+-- never open it). Since Phase 99 a class-buff reminder with a duration opens it too, for its lead
+-- time only. Beside ADD_TITLE_BY_CATEGORY for the same reason: above CreateAddDialog, read on open
+-- only.
 local EDIT_TITLE_BY_KIND = {
 	[ns.KIND.USER_CD] = "Edit Cooldown Tracker",
 	[ns.KIND.USER_BUFF] = "Edit Buff Tracker",
 	[ns.KIND.USER_REMINDER] = "Edit Reminder",
+	[ns.KIND.META_REMINDER] = "Edit Reminder",
 	[ns.KIND.META_ITEM] = "Edit Item Tracker",
 	[ns.KIND.USER_OVERLAY] = "Edit Overlay",
 	[ns.KIND.META_OVERLAY] = "Edit Overlay",
@@ -3838,7 +3855,12 @@ local function CreateAddDialog()
 		local dirty = forceLayout and true or false
 		for _, field in ipairs(fieldStates) do
 			local def, state = field.def, field.state
-			local relevant = not def.visible or (def.visible(state, ctx) and true or false)
+			-- Phase 99 (LEAD-01): a class-buff reminder opens a lead-time-only edit; only fields
+			-- flagged metaReminder = true are relevant for it (shown, validated, read), so its 18
+			-- Forever alternatives never reach MAX_CAST_RULE_IDS and nothing else is written.
+			-- ValidateAll and confirm both walk field.relevant, so this one line governs both.
+			local relevant = (not def.visible or (def.visible(state, ctx) and true or false))
+				and (ctx.kind ~= ns.KIND.META_REMINDER or def.metaReminder == true)
 			local shown = relevant and (not def.tab or def.tab == currentTab)
 			field.relevant = relevant
 			if shown ~= field.shown then
@@ -4095,8 +4117,10 @@ local function CreateAddDialog()
 
 		dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind] or EDIT_TITLE_BY_KIND[ns.KIND.USER_BUFF])
 		confirmBtn:SetText("Save")
-		-- An overlay-mode add may have hidden it on the previous open.
-		advancedSideTab:Show()
+		-- An overlay-mode add may have hidden it on the previous open, so it is set on every open
+		-- (one pooled dialog). Phase 99: a class-buff reminder's lead-only edit has nothing on
+		-- Advanced, so it stays hidden for one.
+		advancedSideTab:SetShown(ctx.kind ~= ns.KIND.META_REMINDER)
 
 		for _, field in ipairs(fieldStates) do
 			-- Reset first so a field whose prefill does not touch every sub-widget still starts
