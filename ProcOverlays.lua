@@ -322,6 +322,10 @@ local resolveRetry = false
 local retryElapsed = 0
 local infoHadSecret = false
 
+-- A tile refresh the resolve could not run because a drag owned the panel. A cancelled drop
+-- refreshes nothing, so the poll keeps retrying it until the drag is over.
+local tileRefreshPending = false
+
 -- Secret-safe equality: a secret never matches, and is noted so the resolve retries later.
 local function SpellFieldMatches(value, spellID)
 	if value == nil then
@@ -371,6 +375,30 @@ local function TrackedSetChanged()
 		end
 	end
 	return false
+end
+
+-- Refreshes the Overlays tab's tiles when that tab is on screen. Never mid-drag: the drag owns the
+-- panel's OnUpdate, so the refresh is left pending for the next poll tick. A tab that is not on
+-- screen needs nothing, as the panel's OnShow and the tab switch refresh the sections themselves.
+-- The refresh also restarts the buff preview timers while the CDM window is open, which is
+-- cosmetic only.
+local function RefreshOverlayTiles()
+	local panel = ns.tbtPanel
+	if
+		not ns.RefreshTBTSections
+		or ns.tbtActiveCategory ~= ns.OVERLAY_SECTION_KEY
+		or not panel
+		or not panel:IsShown()
+	then
+		tileRefreshPending = false
+		return
+	end
+	if panel:GetScript("OnUpdate") then
+		tileRefreshPending = true
+		return
+	end
+	tileRefreshPending = false
+	ns:RefreshTBTSections()
 end
 
 -- Re-reads which CDM item matches which overlay. Runs only from the poll tick after something
@@ -439,18 +467,9 @@ function ns:ResolveOverlayCooldownIDs()
 		end
 	end
 
-	-- The Overlays tab's tile warning follows, only on a real change and never mid-drag (the drag
-	-- owns the panel's OnUpdate; its EndDrag refreshes the sections itself). The refresh also
-	-- restarts the buff preview timers while the CDM window is open, which is cosmetic only.
-	if
-		TrackedSetChanged()
-		and ns.RefreshTBTSections
-		and ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY
-		and ns.tbtPanel
-		and ns.tbtPanel:IsShown()
-		and not ns.tbtPanel:GetScript("OnUpdate")
-	then
-		ns:RefreshTBTSections()
+	-- The Overlays tab's tile warning follows, only on a real change (mid-drag it is left pending).
+	if TrackedSetChanged() then
+		RefreshOverlayTiles()
 	end
 end
 
@@ -470,9 +489,15 @@ local function PollTick(_, elapsed)
 	if resolveDirty then
 		ns:ResolveOverlayCooldownIDs()
 	end
+	if tileRefreshPending then
+		RefreshOverlayTiles()
+	end
 	if not pollActive then
-		-- Woken only to resolve (tile status with no overlay in the active section).
-		pollFrame:SetScript("OnUpdate", nil)
+		-- Woken only to resolve (tile status with no overlay in the active section); kept running
+		-- while a tile refresh waits for a drag to end.
+		if not tileRefreshPending then
+			pollFrame:SetScript("OnUpdate", nil)
+		end
 		return
 	end
 
@@ -521,7 +546,7 @@ end
 -- status; a player with no overlays pays nothing.
 local function UpdatePoll()
 	local overlays = ns.db and ns.db.overlays
-	local wanted = pollActive or (resolveDirty and overlays ~= nil and next(overlays) ~= nil)
+	local wanted = pollActive or tileRefreshPending or (resolveDirty and overlays ~= nil and next(overlays) ~= nil)
 	if wanted then
 		if not pollFrame:GetScript("OnUpdate") then
 			pollElapsed = POLL_INTERVAL
