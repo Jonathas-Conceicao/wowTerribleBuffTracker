@@ -2012,7 +2012,9 @@ end
 --
 -- ctx is one reusable table on the dialog: { mode = "add" | "edit", kind = ns.KIND.USER_BUFF |
 -- ns.KIND.USER_CD | ns.KIND.USER_REMINDER | ns.KIND.META_ITEM (a bag item, buff-only edit,
--- Phase 76), editingKey = key | nil }. The saved entry is not kept
+-- Phase 76) | ns.KIND.USER_OVERLAY (add only, Phase 94: the Spell ID box, its preview and the
+-- overlayNote; every other field is hidden through NotOverlayField or its own visible() hook,
+-- and the Advanced side tab is hidden), editingKey = key | nil }. The saved entry is not kept
 -- on ctx: prefill receives it as an argument, and nothing else needs it.
 --
 -- Layout (the walker owns vertical placement): Layout() starts its cursor at -38, under the title
@@ -2169,6 +2171,14 @@ end
 -- only the three buff keys. Always true for every user kind, so their dialogs are unchanged.
 local function NotItemField(_, ctx)
 	return ctx.kind ~= ns.KIND.META_ITEM
+end
+
+-- Phase 94 (PROC-02): the visible() hook of every field an overlay has no use for. An overlay is
+-- the Spell ID box, its preview and the Cooldown Manager note, nothing else: it is drawn while the
+-- CDM has the aura up, so it has no duration, load, ranks, aura ID or cast rule. Always true for
+-- every other kind, so their dialogs are unchanged. Hidden means not read, so nothing is written.
+local function NotOverlayField(_, ctx)
+	return ctx.kind ~= ns.KIND.USER_OVERLAY
 end
 
 local TRACKER_FIELDS = {
@@ -2363,6 +2373,16 @@ local TRACKER_FIELDS = {
 			if spellID > 2147483647 then
 				return false, "Spell ID is too large"
 			end
+			-- Phase 94: an overlay lives in ns.db.overlays, its own namespace, so it never
+			-- conflicts with a tracker (ns:FindTrackerConflict would test the cooldown slot for
+			-- this kind). The key is minted by ns:TrackerKey; ns:AddOverlay checks it again.
+			if ctx.kind == ns.KIND.USER_OVERLAY then
+				local overlays = ns.db and ns.db.overlays
+				if overlays and overlays[ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)] then
+					return false, "Already an overlay for this spell"
+				end
+				return true
+			end
 			local conflictKey = ns:FindTrackerConflict(ctx.kind, spellID, ctx.editingKey)
 			if conflictKey then
 				return false, "Already tracked as a " .. ns:TrackerKindWord(ctx.kind)
@@ -2414,9 +2434,13 @@ local TRACKER_FIELDS = {
 			state.checkedGen = gen
 			state.level = id > 0 and ns:SpellAuraSecrecy(id) or nil
 		end,
-		-- Shown on BOTH tabs by user decision: this entry never branches on the tracker kind.
-		-- A client without the secrecy API yields a nil level, so the badge simply never shows.
-		visible = function(state)
+		-- Shown on BOTH tabs by user decision. The one kind branch: an overlay never shows it
+		-- (Phase 94), since the Cooldown Manager reads the aura, not TBT, so its secrecy does not
+		-- apply. A client without the secrecy API yields a nil level, so the badge simply never shows.
+		visible = function(state, ctx)
+			if ctx.kind == ns.KIND.USER_OVERLAY then
+				return false
+			end
 			return ns:SecrecyWarns(state.level)
 		end,
 		validate = function()
@@ -2429,6 +2453,7 @@ local TRACKER_FIELDS = {
 		tab = "general",
 		-- Phase 76: a bag item shows its game cooldown here, greyed; the item path never writes it.
 		enabled = NotItemField,
+		visible = NotOverlayField,
 		build = function(row, y, onChange, dialog)
 			local label, box, nextY = BuildDurationRow(row, y, onChange, 16)
 
@@ -2514,6 +2539,35 @@ local TRACKER_FIELDS = {
 		end,
 	},
 	{
+		-- Phase 94 (PROC-02): display-only, an overlay's one line of help under the Spell ID box.
+		-- After duration so the spellPreview, spellID, secrecyBadge, duration order stays intact;
+		-- duration is hidden for an overlay, so this row sits right under the ID box. No entryKey
+		-- and no editBox, so it is never read or saved and never joins the Tab/Enter ring.
+		id = "overlayNote",
+		tab = "general",
+		visible = function(_, ctx)
+			return ctx.kind == ns.KIND.USER_OVERLAY
+		end,
+		build = function(row, y)
+			local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			note:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+			note:SetWidth(228)
+			note:SetHeight(52)
+			note:SetJustifyH("LEFT")
+			note:SetJustifyV("TOP")
+			note:SetWordWrap(true)
+			note:SetText(
+				"The buff must be tracked in Blizzard's Cooldown Manager. The overlay shows while the Cooldown Manager has the aura up."
+			)
+			return { note = note }, y - 60
+		end,
+		reset = function() end,
+		prefill = function() end,
+		validate = function()
+			return true
+		end,
+	},
+	{
 		id = "coverAllRanks",
 		entryKey = "coverAllRanks",
 		tab = "general",
@@ -2522,6 +2576,7 @@ local TRACKER_FIELDS = {
 		end,
 		-- Phase 76: unchecked and greyed for a bag item.
 		enabled = NotItemField,
+		visible = NotOverlayField,
 		-- Cover all ranks (ADD-03): created only when the client-capability flag defined once in
 		-- Core.lua is true -- absent on retail, not hidden or disabled. This is that flag's only
 		-- reader. No leading gap here: the duration row's returned cursor already includes it.
@@ -2561,7 +2616,7 @@ local TRACKER_FIELDS = {
 		tooLarge = "Aura ID is too large",
 		secrecy = true,
 		visible = function(_, ctx)
-			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM
+			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM and ctx.kind ~= ns.KIND.USER_OVERLAY
 		end,
 	}),
 	{
@@ -2630,7 +2685,9 @@ local TRACKER_FIELDS = {
 		-- Phase 76: hidden for a bag item, which has no cast rule (ns:ApplyEndOnCast is
 		-- USER_CD-only); hidden means not read, so nothing is written.
 		visible = function(state, ctx)
-			return not ns.REMINDER_KINDS[ctx.kind] and ctx.kind ~= ns.KIND.META_ITEM
+			return not ns.REMINDER_KINDS[ctx.kind]
+				and ctx.kind ~= ns.KIND.META_ITEM
+				and ctx.kind ~= ns.KIND.USER_OVERLAY
 		end,
 	},
 	{
@@ -2746,12 +2803,13 @@ local TRACKER_FIELDS = {
 	},
 	{
 		-- Phase 57.3 (LOAD-01): whether this tracker runs at all. Never called "visibility" --
-		-- containers already have one. No visible() hook: every user kind gets it. Phase 76: a bag
-		-- item shows its fixed load, Always, greyed.
+		-- containers already have one. Every tracker kind gets it; only an overlay (Phase 94, not a
+		-- tracker) hides it. Phase 76: a bag item shows its fixed load, Always, greyed.
 		id = "load",
 		entryKey = "load",
 		tab = "advanced",
 		enabled = NotItemField,
+		visible = NotOverlayField,
 		build = function(row, y, onChange)
 			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			label:SetPoint("TOPLEFT", row, "TOPLEFT", 32, y)
@@ -2807,6 +2865,7 @@ local ADD_TITLE_BY_CATEGORY = {
 	spells = "Add Cooldown Tracker",
 	buffs = "Add Buff Tracker",
 	reminders = "Add Reminder",
+	[ns.OVERLAY_SECTION_KEY] = "Add Overlay",
 }
 
 -- The edit dialog's title by the saved entry's kind (only ns:IsEditableTracker kinds open it,
@@ -3203,7 +3262,18 @@ local function CreateAddDialog()
 			end
 		end
 
-		if ctx.mode == "add" then
+		-- Phase 94 (PROC-02): a typed ID always makes a user overlay. The number is the box's own,
+		-- exactly as typed. ns:AddOverlay refreshes the overlays itself; no tracker path runs, so
+		-- there are no preview timers to start.
+		if ctx.mode == "add" and ctx.kind == ns.KIND.USER_OVERLAY then
+			local ok, reason = ns:AddOverlay(values.spellID)
+			if not ok then
+				ShowError(reason or "")
+				return
+			end
+			ns:RefreshTBTSections()
+			dialog:Hide()
+		elseif ctx.mode == "add" then
 			local ok, reason = ns:AddTrackedBuff(values.spellID, values.duration, nil, {
 				trackerType = ctx.kind,
 				section = "hidden",
@@ -3242,6 +3312,9 @@ local function CreateAddDialog()
 			ctx.kind = ns.KIND.USER_CD
 		elseif category == "reminders" then
 			ctx.kind = ns.KIND.USER_REMINDER
+		elseif category == ns.OVERLAY_SECTION_KEY then
+			-- Phase 94: typed input is always a USER kind; only Suggested may make a meta overlay.
+			ctx.kind = ns.KIND.USER_OVERLAY
 		else
 			ctx.kind = ns.KIND.USER_BUFF
 		end
@@ -3250,6 +3323,8 @@ local function CreateAddDialog()
 		-- every time the dialog opens.
 		dialog:SetTitle(ADD_TITLE_BY_CATEGORY[category] or ADD_TITLE_BY_CATEGORY.buffs)
 		confirmBtn:SetText("Add")
+		-- An overlay has nothing on Advanced. Set on every open: the dialog is one pooled frame.
+		advancedSideTab:SetShown(ctx.kind ~= ns.KIND.USER_OVERLAY)
 
 		for _, field in ipairs(fieldStates) do
 			field.def.reset(field.state, ctx)
@@ -3270,6 +3345,10 @@ local function CreateAddDialog()
 	-- must never open the dialog. kind comes from the saved entry's own trackerType, never from
 	-- the active tab or the key shape.
 	dialog.OpenForEdit = function(key)
+		-- Phase 94: overlays have no edit yet (Phase 95); an overlay key never opens this dialog.
+		if ns:IsOverlayKey(key) then
+			return
+		end
 		local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
 		if not ns:IsEditableTracker(entry) then
 			return
@@ -3282,6 +3361,8 @@ local function CreateAddDialog()
 
 		dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind] or EDIT_TITLE_BY_KIND[ns.KIND.USER_BUFF])
 		confirmBtn:SetText("Save")
+		-- An overlay-mode add may have hidden it on the previous open.
+		advancedSideTab:Show()
 
 		for _, field in ipairs(fieldStates) do
 			-- Reset first so a field whose prefill does not touch every sub-widget still starts
