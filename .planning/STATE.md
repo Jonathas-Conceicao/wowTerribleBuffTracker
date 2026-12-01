@@ -4,7 +4,7 @@ milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: executing
 last_updated: "2026-12-01"
-last_activity: 2026-12-01 — Phase 99 executed (3/3 plans), verification human_needed
+last_activity: 2026-12-01 — Phase 100 executed (2/2 plans), verification human_needed, code review clean after 3 iterations
 progress:
   total_phases: 10
   completed_phases: 0
@@ -25,9 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 100 of 94-103 (Meta Tracker Identity) — executing
+Phase: 100 of 94-103 (Meta Tracker Identity) — executed, human_needed
 Plan: 2 of 2 done (100-01 meta predicate + shared meta tooltip helper; 100-02 CDM tab banner per meta tile + tooltip routing; in-game checks deferred to Phase 102)
-Status: Phases 94, 95, 96, 97, 98 and 99 human_needed (in-game checks deferred to Phase 102); Phase 100 planned
+Status: Phases 94, 95, 96, 97, 98, 99 and 100 human_needed (in-game checks deferred to Phase 102); next is Phase 101 Cleanup
+Phase 100 review: clean at iteration 3; IN-01 (a re-hover does not reset a pending uncached-item refresh, Display.lua WaitForMetaItemData) left open as info for Phase 101
 Phase 100 planning note: planned autonomously with the user AFK. Decision taken on the user's behalf: meta tooltips are built by hand (header, one-liner, Blizzard's body appended from C_TooltipInfo fail-safe, then TBT's ID lines via a shared ns:AddSpellIDLines), since no API places a header above a SetSpellByID/SetItemByID body. UI-SPEC gate skipped (CONTEXT fixes the look; earlier UI phases had none)
 Phase 99 note: planned and executed autonomously with the user AFK. Decisions taken on the user's behalf: a lead time longer than Duration disables Save (not clamped; limit is lead > duration); permanent (duration 0) class-buff reminders get no Edit entry; "already tracked" for Suggested includes Not Displayed; a pre-phase user reminder edited and saved stores the shown default. 7 in-game checks deferred to Phase 102 (99-VERIFICATION.md)
 Last activity: 2026-12-01 — Phase 98 executed: potion family pick/count/cooldown (Providers), Suggested tiles and grey-at-0 (CDMTab/Display); 11 in-game checks deferred to Phase 102 (98-VERIFICATION.md). Review IN-01 (Discolored potion shown over the plain one at levels 5-11 and 60) needs a user decision at Release Review. Planning: Phase 98 planned autonomously: 20 Forever potion IDs verified on Wowhead Forever (tooltip endpoint). The Discolored Healing line is included per CONTEXT's "Forever additions are included", decided by the orchestrator with the user AFK; raise it at Release Review
