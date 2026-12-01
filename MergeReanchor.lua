@@ -14,9 +14,12 @@ local _, ns = ...
 --   FIELD READS: itemFrame.cooldownID, the child regions (Icon, Cooldown, Applications -- read only
 --     to tell a buff icon from a cooldown icon -- Bar, Bar.Name, Bar.Duration) and the viewer's
 --     settings fields (iconScale, timerShown, tooltipsShown, barContent, baseBarWidth,
---     barWidthScale)
---   C getters: GetParent, GetHeight, GetWidth, GetEffectiveScale, GetPoint, and IsShown on the
---     bar's Name/Duration strings
+--     barWidthScale); on Forever also itemFrame.auraInstanceID and itemFrame.auraDataCached, whose
+--     .applications is passed straight to a TBT FontString's SetText, never compared or formatted
+--   C getters: GetParent, GetHeight, GetWidth, GetEffectiveScale, GetPoint, GetFrameStrata,
+--     GetFrameLevel, and IsShown on the bar's Name/Duration strings
+--   On Forever only, a TBT-owned stack frame (a child of the TBT container, anchored to the TBT
+--     cell, never to or into a CDM frame) shows the stack count Forever's CDM does not draw.
 --   C setters on the item frame: ClearAllPoints, SetPoint, SetScale, SetWidth (bars), SetAlpha,
 --     SetIgnoreParentAlpha, SetMouseClickEnabled, SetMouseMotionEnabled
 --   C setters on its child regions: SetHideCountdownNumbers, SetDrawSwipe, SetShown, the Bar's
@@ -89,6 +92,127 @@ local origY = setmetatable({}, weak)
 
 -- Every TBT cell, so one is never captured as a Blizzard anchor.
 local isCell = setmetatable({}, weak)
+
+-- Forever only: item frame -> TBT's own stack frame drawn over it, and item frame -> the
+-- auraDataCached table its text was last set from. The CDM replaces that table on every refresh,
+-- so a reference compare tells a changed stack count from an unchanged one.
+local stackFrameOf = setmetatable({}, weak)
+local stackSeen = setmetatable({}, weak)
+
+-- Sets the stack text from the CDM's cached aura table, or hides it while the item holds no aura
+-- instance. The applications value (secret in combat) is only ever passed to SetText.
+local function UpdateStack(itemFrame, f)
+	local inst = itemFrame.auraInstanceID
+	if not issecretvalue(inst) and inst == nil then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	local cached = itemFrame.auraDataCached
+	if issecretvalue(cached) or not ns:CanReadTable(cached) then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	if cached == stackSeen[itemFrame] and f:IsShown() then
+		return
+	end
+	stackSeen[itemFrame] = cached
+	local apps = cached.applications
+	if issecretvalue(apps) or type(apps) == "number" then
+		f.text:SetText(apps)
+		f:Show()
+	else
+		f:Hide()
+	end
+end
+
+-- Forever only: creates (once per item frame), sizes, anchors and layers TBT's stack frame over a
+-- placed buff icon or buff bar icon, matching the CDM's own Applications font and anchor. The frame
+-- is a child of the cell's parent (the TBT container): the cell itself is hidden, and nothing is
+-- ever created on or parented into a CDM frame. Cooldown icons and name-only bars get no number.
+local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
+	local stackKind
+	if kind == "bar" then
+		if itemFrame.Icon and not (settings and settings.barContent == 2) then
+			stackKind = "bar"
+		end
+	elseif itemFrame.Applications then
+		stackKind = "icon"
+	end
+	local f = stackFrameOf[itemFrame]
+	if not stackKind then
+		if f then
+			f:Hide()
+		end
+		stackSeen[itemFrame] = nil
+		return
+	end
+	-- A frame built under another container is retired rather than reparented: its scale is
+	-- relative to its own container, and the cell's container changes only on a container move.
+	if f and f:GetParent() ~= cell:GetParent() then
+		f:Hide()
+		f = nil
+	end
+	if not f then
+		f = CreateFrame("Frame", nil, cell:GetParent())
+		f:EnableMouse(false)
+		f.text =
+			f:CreateFontString(nil, "OVERLAY", stackKind == "bar" and "NumberFontNormalSmall" or "NumberFontNormal")
+		stackFrameOf[itemFrame] = f
+	end
+	if f.kind ~= stackKind then
+		f.kind = stackKind
+		f.text:ClearAllPoints()
+		if stackKind == "bar" then
+			f.text:SetFontObject("NumberFontNormalSmall")
+			f.text:SetJustifyH("RIGHT")
+			f.text:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -5, 5)
+		else
+			f.text:SetFontObject("NumberFontNormal")
+			f.text:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+		end
+	end
+
+	local cellScale = cell:GetScale()
+	if issecretvalue(cellScale) or not (cellScale > 0 and cellScale < math.huge) then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	f:SetScale(cellScale * cellHeight / height)
+	if stackKind == "icon" then
+		local w = itemFrame:GetWidth()
+		if not issecretvalue(w) and type(w) == "number" and w > 0 and w < math.huge then
+			f:SetSize(w, height)
+		else
+			f:SetSize(height, height)
+		end
+	else
+		f:SetSize(height, height)
+	end
+	f:ClearAllPoints()
+	if stackKind == "bar" then
+		f:SetPoint("LEFT", cell, "LEFT", 0, 0)
+	else
+		f:SetPoint("CENTER", cell, "CENTER", 0, 0)
+	end
+
+	local strata = itemFrame:GetFrameStrata()
+	if not issecretvalue(strata) and type(strata) == "string" then
+		f:SetFrameStrata(strata)
+	else
+		f:SetFrameStrata("HIGH")
+	end
+	local level = itemFrame:GetFrameLevel()
+	if not issecretvalue(level) and type(level) == "number" then
+		f:SetFrameLevel(level + 20)
+	end
+
+	-- A pooled frame may now show another spell: its text is re-set from the current table.
+	stackSeen[itemFrame] = nil
+	UpdateStack(itemFrame, f)
+end
 
 -- All of an id's per-id entries go together, so the maps never describe different id sets. The
 -- flush's prune walks cellByID and would never reach the others once that entry is gone.
@@ -349,6 +473,10 @@ local function ReleaseItem(itemFrame)
 		itemFrame:SetPoint("TOPLEFT", viewer, "TOPLEFT", 0, 0)
 	end
 	RestoreBlizzardStyle(itemFrame, viewer)
+	if stackFrameOf[itemFrame] then
+		stackFrameOf[itemFrame]:Hide()
+	end
+	stackSeen[itemFrame] = nil
 	origPoint[itemFrame], origRel[itemFrame], origRelPoint[itemFrame] = nil, nil, nil
 	origX[itemFrame], origY[itemFrame] = nil, nil
 	placedOn[itemFrame], placedGen[itemFrame], placedID[itemFrame] = nil, nil, nil
@@ -434,6 +562,12 @@ local function PlaceItem(itemFrame, force)
 	itemFrame:SetPoint(point, cell, point, 0, 0)
 
 	ApplyMergedStyle(itemFrame, settingsByID[id], kind, labelByID[id])
+
+	-- Forever's CDM draws no stack count; TBT draws its own. Past the dirty check, so it costs
+	-- nothing in the steady state; on retail nothing is ever created.
+	if ns.CLIENT_IS_FOREVER == true then
+		PlaceStack(itemFrame, cell, kind, settingsByID[id], height, cellHeight)
+	end
 
 	placedOn[itemFrame], placedGen[itemFrame], placedID[itemFrame] = cell, placeGeneration, id
 end
