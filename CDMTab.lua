@@ -1133,12 +1133,12 @@ function ns:UpdateScrollChildHeight()
 	ns.tbtScrollChild:SetHeight(total)
 end
 
--- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4) and the
 -- Tiles are pooled, so the banner is written on every assignment; meta-ness comes from the key's kind.
 local function ApplyTileBanner(item)
 	item.Banner:SetShown(ns:IsMetaKey(item.spellID))
 end
 
+-- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4) and the
 -- Forever proc tiles (Overlays tab, Phase 96). The key is stored opaquely in item.spellID, which
 -- every shared handler (drag, tooltip, right-click) reads. An overlay key has no display info, so
 -- its icon falls back to the proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other
