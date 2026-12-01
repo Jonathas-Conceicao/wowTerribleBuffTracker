@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 94 of 94-103 (Overlays Tab and Custom Overlays) — executed, human verification pending
-Plan: 4 of 4 complete (94-01..04); code review fixed (94-REVIEW-FIX.md)
-Status: Phase 94 human_needed (in-game checks listed in 94-VERIFICATION.md); next Phase 95
+Phase: 95 of 94-103 (Overlay Appearance, Duration Indicator and Preview) — executed, human verification pending
+Plan: 4 of 4 complete (95-01..04); PROC-11 kept (Merge Mode publish skip)
+Status: Phase 95 human_needed (in-game checks listed in 95-VERIFICATION.md, deferred to Phase 102); Phase 94 likewise; next Phase 96
 Last activity: 2026-11-30 — Roadmap created (Phases 94-103)
 
 Next: Phase 94, Overlays Tab and Custom Overlays (`/gsd-plan-phase 94`). 10 phases: 94-100 features,
