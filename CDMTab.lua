@@ -975,9 +975,11 @@ EndDrag = function(commit)
 		end
 		if result == "delete" then
 			-- Phase 57.4 review WR-03: a Suggested tile is a catalogue entry, not a tracker. A
-			-- class-buff tile stays offered once tracked and carries the placed
-			-- tracker's key, so deleting by that key removed the tracker the user placed. A drag
-			-- that started in Suggested cancels here like a drop back on Suggested.
+			-- Cooldowns-tab meta tile (Lust, Trinket, Pot) stays offered once tracked and carries
+			-- the placed tracker's key, so deleting by that key would remove the tracker the user
+			-- placed. A drag that started in Suggested therefore cancels here like a drop back on
+			-- Suggested. (Class-buff reminder tiles leave Suggested once tracked since Phase 99,
+			-- SUG-03.)
 			if not tbtDragState.isFromSuggested then
 				local spellID = tbtDragState.spellID
 				wipe(tbtDragState)
@@ -1330,12 +1332,18 @@ function ns:RefreshTBTSections()
 				-- Only the Reminders tab reaches this branch (the Cooldowns tab takes the one
 				-- above). Phase 57.4 (MREM-02): the class buffs this character knows, for this
 				-- client (rows are tagged per client in Providers.lua's MetaReminderRow).
-				-- A tile stays after its reminder exists, so dragging it again moves that
-				-- reminder (AddSuggestedTracker). The + and settings squares keep slots 1-2.
+				-- Since Phase 99 (SUG-03, reversing MREM-02's keep-the-tile choice) a class buff
+				-- already tracked, in any section including Not Displayed, drops out of this
+				-- loop as items do (ITEM-02); deleting it brings the tile back on the next
+				-- redraw, and a placed reminder is moved with its own tile. The slot advances
+				-- only for a placed tile, so the row stays contiguous. The + and settings
+				-- squares keep slots 1-2.
 				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
 				for _, reminderKey in ipairs(ns:MetaReminderSuggestionKeys()) do
-					suggestedSlot = suggestedSlot + 1
-					PlaceSuggestedKeyTile(section, reminderKey, suggestedSlot)
+					if not ns.db.trackedBuffs[reminderKey] then
+						suggestedSlot = suggestedSlot + 1
+						PlaceSuggestedKeyTile(section, reminderKey, suggestedSlot)
+					end
 				end
 			elseif def.key == "suggested" then
 				-- Populate from SUGGESTED_KEYS catalog (D-12 Phase 23).
