@@ -25,6 +25,9 @@ local META_DESCRIPTIONS = {
 	[ns.META_KEY.TRINKET] = "Tracks all current season's on-use trinkets",
 	[ns.META_KEY.POT] = "Tracks all current season's damage potions",
 	[ns.META_KEY.LUST] = "Matches all Heroism/Bloodlust effects",
+	[ns.META_KEY.POT_HEALTH] = "Tracks your best Healing Potion",
+	[ns.META_KEY.POT_MANA] = "Tracks your best Mana Potion",
+	[ns.META_KEY.POT_REJUV] = "Tracks your best Rejuvenation Potion",
 }
 
 -- Phase 35.1 (CFG-01): the Suggested section's grid reserves its first two slots for the
@@ -160,8 +163,9 @@ local BeginDrag, EndDrag
 -- Create a tracker from a Suggested tile, or move it if one already exists.
 --
 -- Written once and called from both add paths -- the right-click menu and the drag drop --
--- which were the same twenty lines twice over. Three key shapes are recognised: the
--- ns.SUGGESTED_KEYS meta keys, "metaItem:<itemID>" bag items and "metaReminder:<spellID>" class buffs.
+-- which were the same twenty lines twice over. Four key shapes are recognised: the
+-- ns.SUGGESTED_KEYS meta keys, "metaItem:<itemID>" bag items, "metaReminder:<spellID>" class buffs
+-- and, Phase 98, the Forever potion family meta keys (ns.potionFamilyKeySet, empty on retail).
 local function AddSuggestedTracker(key, targetSection)
 	-- Only the tile's own key is ever reused. A built-in tracker never touches a user tracker for
 	-- the same spell (user decision 2026-09-29): a metaItem:X tile creates or moves
@@ -181,7 +185,9 @@ local function AddSuggestedTracker(key, targetSection)
 		metaReminderSpellID = nil
 	end
 	if not itemID and not metaReminderSpellID then
-		local known = false
+		-- Phase 98 (FPOT-04): a potion family key is admitted only where the set has it, which is
+		-- Forever alone; on retail the set is empty and the key is refused below.
+		local known = ns.potionFamilyKeySet[key] == true
 		for _, suggestedKey in ipairs(ns.SUGGESTED_KEYS) do
 			if suggestedKey == key then
 				known = true
@@ -235,6 +241,12 @@ local function AddSuggestedTracker(key, targetSection)
 		-- this a potion drunk moments ago would be dragged in looking ready -- wrong, and wrong
 		-- in the direction that matters most.
 		ns:SeedItemTracker(key, itemID, ns.db.trackedBuffs[key])
+	end
+	-- Phase 98: seeds the picked rank's count and the shared potion cooldown at drop time, so a
+	-- potion drunk moments ago is not dragged in looking ready. itemID and iconOverride stay nil on
+	-- a family entry: the pick is runtime-only, and saving it would make it a bag item.
+	if ns:IsPotionFamilyEntry(ns.db.trackedBuffs[key]) then
+		ns:SeedPotionFamilyTracker(key, ns.db.trackedBuffs[key])
 	end
 
 	-- The pooled proc buffers for the new key, so its first cast allocates nothing (the pool rule).
@@ -1238,9 +1250,34 @@ function ns:RefreshTBTSections()
 					PlaceOverlayTiles(section, def.key)
 				end
 			elseif def.key == "suggested" and ns.tbtActiveCategory == "spells" then
-				-- The Cooldowns tab offers the bag-derived item catalogue and nothing else: every
-				-- other catalogue entry is a buff meta-tracker.
+				-- The Cooldowns tab offers the three Forever potion meta-trackers first, then the
+				-- bag-derived item catalogue: every other catalogue entry is a buff meta-tracker.
 				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
+
+				-- Phase 98 (FPOT-01/FPOT-03): one tile per potion family, showing the picked rank's
+				-- icon and count, grey at 0 when none is held. ns.POTION_FAMILY_KEYS is empty on
+				-- retail, so nothing is placed there (FPOT-04). A tile disappears once its family is
+				-- tracked, the same rule as ITEM-02. No C_Item call here: the pick already ran in
+				-- ns:RefreshItemCatalogue when the CDM opened or the bags changed. The individual
+				-- potions keep appearing in the item catalogue below.
+				for _, familyKey in ipairs(ns.POTION_FAMILY_KEYS) do
+					if not ns.db.trackedBuffs[familyKey] then
+						suggestedSlot = suggestedSlot + 1
+						local item = section.itemPool:Acquire()
+						local info = ns:GetDisplayInfoForKey(familyKey)
+						item.spellID = familyKey
+						item.Icon:SetTexture((info and info.icon) or 134400)
+						-- Grey and count are written on every pooled tile every pass, so a recycled
+						-- frame never inherits the previous tile's grey or number.
+						local count = ns:PotionFamilyCount(familyKey)
+						item.Icon:SetDesaturated(count == 0)
+						item.chargeCount.Current:SetText(count)
+						item.chargeCount:Show()
+						item.sectionName = "suggested"
+						item.layoutIndex = suggestedSlot
+						item:Show()
+					end
+				end
 
 				-- Phase 46 (ITEM-03): the bag-derived item catalogue. No ns:IsSuggestedKeyResolvable call here -- that
 				-- function answers "does this provider's catalog exist on this client at all",
@@ -1364,7 +1401,14 @@ function ns:RefreshTBTSections()
 					-- (CooldownViewerSettings.lua:174, Icon:SetDesaturated(not isKnown)), no alpha
 					-- change. Written on every pooled tile every pass, so a recycled tile never
 					-- inherits the grey.
-					item.Icon:SetDesaturated(not ns:IsTrackerLoaded(info.spellID))
+					--
+					-- Phase 98 (FPOT-03): a potion family tile also greys at count 0, so the count is
+					-- read first and one SetDesaturated call is made per tile. A bag item at 0 keeps
+					-- full colour.
+					local isFamily = ns:IsPotionFamilyKey(info.spellID)
+					local trackedCount = (ns:ItemKeyItemID(info.spellID) or isFamily)
+						and ns:TrackedItemCount(info.spellID)
+					item.Icon:SetDesaturated((not ns:IsTrackerLoaded(info.spellID)) or (isFamily and trackedCount == 0))
 					-- An item tracker keeps its count here, not only in Suggested. Reported on
 					-- retail 2026-09-24: the number showed on the Suggested tile and then vanished
 					-- the moment the item was dragged into a container or into Not Displayed,
@@ -1374,9 +1418,8 @@ function ns:RefreshTBTSections()
 					-- Written on EVERY tile every pass, not only on item ones: these frames are
 					-- pooled, so a tile recycled from an item into a spell must lose the number
 					-- rather than inherit it. Same rule the SetDesaturated call above follows, and
-					-- the same trap its own comment records in the Suggested branch.
-					local trackedItemID = ns:ItemKeyItemID(info.spellID)
-					local trackedCount = trackedItemID and ns:TrackedItemCount(info.spellID)
+					-- the same trap its own comment records in the Suggested branch. trackedCount is
+					-- read above, before the SetDesaturated call.
 					if type(trackedCount) == "number" then
 						item.chargeCount.Current:SetText(trackedCount)
 						item.chargeCount:Show()
