@@ -11,7 +11,7 @@ findings:
   warning: 3
   info: 3
   total: 7
-status: issues_found
+status: clean
 ---
 
 # Phase 97: Code Review Report
@@ -163,3 +163,47 @@ So the branch is effectively dead and the leak bound is zero. It is still the wr
 _Reviewed: 2026-12-01T02:00:54Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Iteration 2
+
+**Reviewed:** 2026-11-30
+**Depth:** standard
+**Scope:** `git diff 5b47911 HEAD -- MergeReanchor.lua MergeMode.lua` (HEAD 2a82569). Fix commits: b568ee3, d6e87cb, 80d443d, 17c75f9.
+**Status:** clean. No Critical or Warning findings remain. Iteration 1's counts in the frontmatter are left as they were. Only `status` was changed.
+
+### Prior findings
+
+| ID | Status | Evidence |
+|----|--------|----------|
+| CR-01 | Resolved | `f.active = false` is set on both PlaceStack hide paths (MergeReanchor.lua:156, 190) and in ReleaseItem (485). It is set to true only just before the final UpdateStack (230). `ns:RefreshMergedStacks` refreshes only frames where `f.active` is true (722). A frame retired by the container-change branch drops out of `stackFrameOf`, so the walk cannot reach it again. |
+| WR-01 | Resolved | `f:SetAlpha(settings and settings.alpha or 1)` (225) matches ApplyMergedStyle's `itemFrame:SetAlpha(settings.alpha)` (363). Re-placement on a generation bump keeps it current. |
+| WR-02 | Resolved | The stack hide and the `stackSeen` clear now run right after the `placedOn` guard, before `CaptureBlizzardAnchor` (481-488). |
+| WR-03 | Resolved | UpdateStack calls `pcall(itemFrame.IsShown, itemFrame)` first (no closure). It hides only when the read succeeds, is not secret and is `false`. `active` is kept, so the next shown-slot pass brings the number back. Using IsShown rather than IsVisible matches the shown-slot pass's own non-preview read (MergeMode.lua:545-565), and the parked viewer is never hidden (MergeMode.lua:831). The early `return` exits before any `applications` read. |
+
+### Rule check on the fix commits
+
+- No SetParent, field write or mixin call on a CDM frame. `itemFrame.IsShown` is a method lookup passed to pcall and called as a read-only C getter. `active` is written only on TBT's own stack frame.
+- `applications` still reaches only `f.text:SetText(apps)`. Every compare of a possibly secret value (`shown`, `inst`, `cached`, `cellScale`, `w`, `strata`, `level`) has an `issecretvalue` guard first.
+- Forever gating is unchanged (PlaceItem at 590 and `ns:RefreshMergedStacks` at 717).
+- No closures or tables are created in the walk or in UpdateStack.
+- Upvalue order holds: UpdateStack and PlaceStack (stack block 96-233) come before ReleaseItem (477) and PlaceItem. The cross-file caller goes through `ns`.
+
+### New findings
+
+#### IN-04: A placement that raises partway through can leave an active number on the old cell
+
+**File:** `MergeReanchor.lua:571-594`
+**Issue:** This is not new with the fixes, but CR-01's `active` flag now decides what the refresh walk touches, so it is worth recording. PlaceItem re-stamps `placedOn[itemFrame] = cell` (the new cell) before its setters run. If `SetScale`, `SetPoint` or `ApplyMergedStyle` raises, the per-frame pcall swallows the error. PlaceStack never runs, so the stack frame keeps `active = true` and stays anchored to the previous cell. `ns:RefreshMergedStacks` keeps updating and showing it there, possibly over a cell that now belongs to another id, until a retry succeeds. Reaching this needs a raise in plain C setters, so the risk is low.
+**Fix:** In PlaceItem, right after the "Tracked BEFORE the first setter" stamp, deactivate the frame. PlaceStack then reactivates it on success:
+```lua
+local sf = stackFrameOf[itemFrame]
+if sf then
+	sf.active = false
+	sf:Hide()
+end
+```
+
+IN-01, IN-02 and IN-03 are unchanged. 97-REVIEW-FIX.md explains why IN-03 was deferred (a plan-gate literal).
+
+_Iteration 2 reviewed: 2026-11-30_
+_Reviewer: Claude (gsd-code-reviewer)_
