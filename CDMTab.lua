@@ -328,14 +328,14 @@ local function CreateIconFrame(parent)
 	highlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
 	highlight:SetBlendMode("ADD")
 
-	-- 999.33 art preview: the meta-tracker banner on every CDM-tab tile, so the art can be judged
-	-- in place. Temporary and deliberately unconditional; which tiles get it is decided later.
-	-- The 56x56 source is padded to 64x64 by scripts/png2blp.js, so the crop puts the art's own
+	-- The meta-tracker banner marks meta tracker tiles only. It is hidden at creation and set per
+	-- assignment by ApplyTileBanner. The 56x56 source is padded to 64x64 by scripts/png2blp.js, so the crop puts the art's own
 	-- canvas exactly over the icon.
 	local banner = f:CreateTexture(nil, "OVERLAY")
 	banner:SetAllPoints(f)
 	banner:SetTexture(TAB_ICON_DIR .. "tbt_icon_banner")
 	banner:SetTexCoord(0, 0.875, 0, 0.875)
+	banner:Hide()
 	f.Banner = banner
 
 	-- Phase 46 (ITEM-03): charge count, copied field-for-field from Display.lua's
@@ -1106,6 +1106,8 @@ local function BuildTBTSection(parent, def)
 		frame.chargeCount:Hide()
 		-- Phase 94: an overlay tile's not-in-the-CDM tint, cleared the same way.
 		frame.Icon:SetVertexColor(1, 1, 1)
+		-- Phase 100 (MTRK-01): a pooled tile never keeps the meta banner of its previous tracker.
+		frame.Banner:Hide()
 	end)
 
 	-- No section-wide highlight — CDM uses a ReorderMarker (insertion line) instead
@@ -1145,6 +1147,11 @@ function ns:UpdateScrollChildHeight()
 end
 
 -- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4) and the
+-- Tiles are pooled, so the banner is written on every assignment; meta-ness comes from the key's kind.
+local function ApplyTileBanner(item)
+	item.Banner:SetShown(ns:IsMetaKey(item.spellID))
+end
+
 -- Forever proc tiles (Overlays tab, Phase 96). The key is stored opaquely in item.spellID, which
 -- every shared handler (drag, tooltip, right-click) reads. An overlay key has no display info, so
 -- its icon falls back to the proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other
@@ -1153,6 +1160,7 @@ local function PlaceSuggestedKeyTile(section, key, slot)
 	local item = section.itemPool:Acquire()
 	local info = ns:GetDisplayInfoForKey(key)
 	item.spellID = key
+	ApplyTileBanner(item)
 	item.Icon:SetTexture((info and info.icon) or ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
 	item.Icon:SetDesaturated(false)
 	item.chargeCount:Hide()
@@ -1172,6 +1180,7 @@ local function PlaceOverlayTiles(section, sectionKey)
 	for i, key in ipairs(CollectOverlayKeys(sectionKey)) do
 		local item = section.itemPool:Acquire()
 		item.spellID = key
+		ApplyTileBanner(item)
 		-- ns:GetSpellIcon is the buff tiles' own lookup, question mark included.
 		item.Icon:SetTexture(ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
 		item.Icon:SetDesaturated(false)
@@ -1269,6 +1278,7 @@ function ns:RefreshTBTSections()
 						local item = section.itemPool:Acquire()
 						local info = ns:GetDisplayInfoForKey(familyKey)
 						item.spellID = familyKey
+						ApplyTileBanner(item)
 						item.Icon:SetTexture((info and info.icon) or 134400)
 						-- Grey and count are written on every pooled tile every pass, so a recycled
 						-- frame never inherits the previous tile's grey or number.
@@ -1307,6 +1317,7 @@ function ns:RefreshTBTSections()
 						-- item.itemID field -- every shared handler (drag, tooltip, right-click)
 						-- reads self.spellID and already treats it as opaque (Core.lua:466-467).
 						item.spellID = itemKey
+						ApplyTileBanner(item)
 						item.Icon:SetTexture((info and info.icon) or 134400)
 						-- Item tiles have no unsupported state, but a pooled frame keeps the
 						-- previous tile's desaturation.
@@ -1366,6 +1377,7 @@ function ns:RefreshTBTSections()
 						local info = ns:GetDisplayInfoForKey(suggestedKey)
 						local iconID = (info and info.icon) or 134400
 						item.spellID = suggestedKey -- string key metaSkill:lust / metaItem:trinket / metaItem:pot
+						ApplyTileBanner(item)
 						item.Icon:SetTexture(iconID)
 						-- A tile whose provider reports unsupported is greyed rather than hidden;
 						-- written on every tile because item frames are pooled.
@@ -1399,6 +1411,7 @@ function ns:RefreshTBTSections()
 				for i, info in ipairs(sorted) do
 					local item = section.itemPool:Acquire()
 					item.spellID = info.spellID
+					ApplyTileBanner(item)
 					-- Resolve icon via unified dispatch (D-15 Phase 23). Falls back to GetSpellIcon for
 					-- plain numeric user spells (provider returns nil → direct spell icon lookup).
 					local displayInfo = ns:GetDisplayInfoForKey(info.spellID)
