@@ -210,6 +210,9 @@ local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
 	if not issecretvalue(level) and type(level) == "number" then
 		f:SetFrameLevel(level + 20)
 	end
+	-- The container's opacity lives on its cells, not on the container this frame is a child of,
+	-- so the number takes the same alpha as the item frame it labels.
+	f:SetAlpha(settings and settings.alpha or 1)
 
 	-- A pooled frame may now show another spell: its text is re-set from the current table. Only an
 	-- active frame (cleared on every hide path above and on release) is refreshed by
