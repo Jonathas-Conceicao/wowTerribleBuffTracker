@@ -463,7 +463,10 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   2. With a lead time set, the reminder enters its lead window at that time, and the typed value reads back exactly as typed after a logout/login, never rewritten from a read
   3. A meta reminder deleted and dragged again from Suggested starts from the default lead time
   4. The Reminders tab's Suggested section hides a class-buff reminder that is already tracked, and deleting that reminder brings its tile back
-**Plans**: TBD
+**Plans**: 3 plans in 2 waves
+- [ ] 99-01-PLAN.md — engine: ns:DefaultReminderLead, per-entry leadTime in ns:ReminderInLead, lead-only edit path for class-buff reminders
+- [ ] 99-02-PLAN.md — Reminders-tab Suggested hides class-buff reminders already tracked
+- [ ] 99-03-PLAN.md — dialog: Lead time box under Duration with default pre-fill, class-buff reminder lead-only edit mode
 **UI hint**: yes
 
 ### Phase 100: Meta Tracker Identity
