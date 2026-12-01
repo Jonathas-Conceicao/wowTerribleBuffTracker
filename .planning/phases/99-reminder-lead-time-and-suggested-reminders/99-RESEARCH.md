@@ -330,10 +330,11 @@ Input validation (ASVS V5) is the only applicable area: the lead box accepts onl
 | A4 | "Tracked" includes the `hidden` section, matching items | (4) | A hidden reminder's tile would not appear in Suggested; it stays draggable from Not Displayed |
 | A5 | `spellPreview` renders from the prefilled but non-relevant `spellID` box | Pattern 3 | If not, also flag `spellID` `metaReminder = true` and grey it |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. Should the lead box keep following Duration after an edit of a reminder that had a saved
    `leadTime`? Recommendation: no; a saved value is the user's (prefill clears the suggestion).
+   RESOLVED: no; prefill clears the suggestion (99-03).
 
 ## Sources
 
