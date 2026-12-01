@@ -421,11 +421,11 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   2. On Forever, the Overlays tab's Suggested section lists those procs for the player's class only, and a placed one (e.g. Mage Clearcasting, Druid Omen of Clarity) matches Blizzard's retail look for that proc; it takes the same art, colour, size, position and duration-indicator edits as a custom overlay
   3. The overlay art TBT ships is exactly the BLPs those procs need, taken from SpellActivationOverlay and credited in a code comment and the research note, and they appear in the art picker
   4. `scripts/png2blp.js` and `scripts/install.ps1` handle the source-less BLPs with no false warning, and install deploys them to every client folder
-**Plans**: 4 plans in 3 waves, planned 2026-11-30 (wave 1: 96-01, 96-02; wave 2: 96-03; wave 3: 96-04)
-- [ ] 96-01-PLAN.md — ship the 12 SAO BLPs, png2blp source-less list, art rows with the SAO credit, the 14 Forever proc rows, overlay-art-check extended
-- [ ] 96-02-PLAN.md — metaOverlay kind; overlay key helpers accept both kinds; migrate-dryrun mirror and fixture
-- [ ] 96-03-PLAN.md — key-aware appearance accessors (proc row defaults at read time), ProcSuggestionKeys, AddSuggestedOverlay
-- [ ] 96-04-PLAN.md — Suggested proc tiles and placement, edit dialog for both overlay kinds, CLAUDE.md bullets, regression gates and deploy
+**Plans**: 4 plans in 3 waves, executed 2026-11-30 (verification: human_needed, in-game checks deferred to the Testing Pass)
+- [x] 96-01-PLAN.md — ship the 12 SAO BLPs, png2blp source-less list, art rows with the SAO credit, the 14 Forever proc rows, overlay-art-check extended
+- [x] 96-02-PLAN.md — metaOverlay kind; overlay key helpers accept both kinds; migrate-dryrun mirror and fixture
+- [x] 96-03-PLAN.md — key-aware appearance accessors (proc row defaults at read time), ProcSuggestionKeys, AddSuggestedOverlay
+- [x] 96-04-PLAN.md — Suggested proc tiles and placement, edit dialog for both overlay kinds, CLAUDE.md bullets, regression gates and deploy
 **UI hint**: yes
 
 ### Phase 97: Forever Stack Counter
@@ -585,7 +585,7 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
 | 93. Release Review | v0.5.8 | — | Complete (user review) | 2026-11-26 |
 | 94. Overlays Tab and Custom Overlays | v0.6.0 | 0/TBD | Not started | - |
 | 95. Overlay Appearance, Duration Indicator and Preview | v0.6.0 | 0/TBD | Not started | - |
-| 96. Forever Suggested Procs | v0.6.0 | 0/TBD | Not started | - |
+| 96. Forever Suggested Procs | v0.6.0 | 4/4 | Executed (human_needed) | 2026-11-30 |
 | 97. Forever Stack Counter | v0.6.0 | 0/TBD | Not started | - |
 | 98. Forever Potion Meta-Trackers | v0.6.0 | 0/TBD | Not started | - |
 | 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 0/TBD | Not started | - |
