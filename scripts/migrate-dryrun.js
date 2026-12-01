@@ -20,8 +20,9 @@
 // reminder's "Ends when you cast" list (endOnCast) into its "Also satisfied by" list
 // (alternatives); buff and cooldown trackers keep endOnCast. v12 (Phase 67, MIG-03) drops racial
 // trackers, identified by key shape only (metaSkill:<id>, metaSkillCd:<id>, racial, racial2).
-// The Phase 94 overlays table (userOverlay:<id> records) is a plain seeded default, outside every
-// migration step: case N proves it is seeded when absent and comes out deep-equal when present.
+// The Phase 94 overlays table (userOverlay:<id> and, from Phase 96, metaOverlay:<id> records) is a
+// plain seeded default, outside every migration step: case N proves it is seeded when absent and
+// comes out deep-equal when present; cases O and P prove no field is ever stamped onto a record.
 //
 // `--selftest` runs the migration mirror against embedded v0.4.1-shaped, pre-v7 and racial-bearing
 // fixtures with hard assertions -- there is no Lua test runner and the only real runtime is the WoW
@@ -47,6 +48,7 @@ const KIND = {
   META_ITEM: 'metaItem',
   USER_ITEM: 'userItem',
   USER_OVERLAY: 'userOverlay',
+  META_OVERLAY: 'metaOverlay',
 };
 const META_KEY = {
   LUST: 'metaSkill:lust',
@@ -54,7 +56,7 @@ const META_KEY = {
   POT: 'metaItem:pot',
 };
 const SPELL_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.META_SKILL]);
-const KNOWN_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.USER_REMINDER, KIND.META_SKILL, KIND.META_REMINDER, KIND.META_ITEM, KIND.USER_ITEM, KIND.USER_OVERLAY]);
+const KNOWN_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.USER_REMINDER, KIND.META_SKILL, KIND.META_REMINDER, KIND.META_ITEM, KIND.USER_ITEM, KIND.USER_OVERLAY, KIND.META_OVERLAY]);
 // Mirrors Core.lua's ns.REMINDER_KINDS (Phase 57.5): the kinds schema v11 converts.
 const REMINDER_KINDS = new Set([KIND.USER_REMINDER, KIND.META_REMINDER]);
 
@@ -1613,6 +1615,43 @@ function caseO(expect) {
   expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
 }
 
+// Fixture P (Phase 96): meta overlay records (a Forever class proc placed from Suggested). One bare
+// (its defaults come from its ProcRow at read time), one carrying user edits, and a typed overlay
+// for the same spell as the bare one, which coexists under its own key.
+const FIXTURE_P = `
+TerribleBuffTrackerDB = {
+	["schemaVersion"] = 12,
+	["overlays"] = {
+		["metaOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 1 },
+		["metaOverlay:16870"] = { ["spellID"] = 16870, ["section"] = "hidden", ["layoutOrder"] = 1, ["art"] = "placeholder", ["scale"] = 1.5, ["color"] = { ["r"] = 0.2, ["g"] = 0.4, ["b"] = 1 } },
+		["userOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 2 },
+	},
+	["trackedBuffs"] = {},
+}
+`;
+
+// Case P: meta overlay records survive two logins with table and record identity unchanged, the
+// bare one gains no default, and no migration step logs anything about an overlay.
+function caseP(expect) {
+  const db = parse(FIXTURE_P);
+  const ov = db.get('overlays');
+  const recs = [...ov.entries()];
+  const before = canon(ov);
+  const log = [];
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, `overlays changed on login 1: ${before} -> ${canon(db.get('overlays'))}`);
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, 'overlays changed on login 2');
+  expect(db.get('overlays') === ov, 'overlays: table identity changed');
+  for (const [k, rec] of recs) expect(ov.get(k) === rec, `${k}: object identity changed`);
+  const bare = ov.get('metaOverlay:11213');
+  expect(canon(bare) === '{"spellID":11213,"section":"overlays","layoutOrder":1}', `bare meta overlay stamped: ${canon(bare)}`);
+  const tb = db.get('trackedBuffs');
+  expect(![...tb.keys()].some(k => /Overlay:/.test(k)), 'an overlay key leaked into trackedBuffs');
+  const touched = log.filter(line => /overlay/i.test(line));
+  expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
+}
+
 function selftest() {
   let failures = 0;
   let caseCount = 0;
@@ -1651,6 +1690,7 @@ function selftest() {
   runCase('client-written file with racial trackers -> v12', caseM);
   runCase('overlays: seeded when absent, untouched when present', caseN);
   runCase('overlays: appearance fields survive two logins, none stamped', caseO);
+  runCase('overlays: meta overlay records survive two logins, none stamped', caseP);
 
   if (failures === 0) {
     console.log(`SELFTEST PASS (${caseCount} cases)`);
