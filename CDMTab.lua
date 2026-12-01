@@ -1245,7 +1245,10 @@ function ns:RefreshTBTSections()
 				-- under another, so neither kind of tile can show under the other's tab. Under
 				-- another tab the (hidden) Overlays section is only released above, so it costs
 				-- the trackedBuffs loop no extra pass and no extra table.
-				if ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
+				-- ns:SetOverlaySection only ever files an overlay in these two sections, so every other
+				-- section would collect zero keys for a pairs pass and a sort.
+				local overlayTileSection = def.key == ns.OVERLAY_SECTION_KEY or def.key == "hidden"
+				if ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY and overlayTileSection then
 					PlaceOverlayTiles(section, def.key)
 				end
 			elseif def.key == "suggested" and ns.tbtActiveCategory == "spells" then
@@ -1262,20 +1265,13 @@ function ns:RefreshTBTSections()
 				for _, familyKey in ipairs(ns.POTION_FAMILY_KEYS) do
 					if not ns.db.trackedBuffs[familyKey] then
 						suggestedSlot = suggestedSlot + 1
-						local item = section.itemPool:Acquire()
-						local info = ns:GetDisplayInfoForKey(familyKey)
-						item.spellID = familyKey
-						ApplyTileBanner(item)
-						item.Icon:SetTexture((info and info.icon) or 134400)
-						-- Grey and count are written on every pooled tile every pass, so a recycled
-						-- frame never inherits the previous tile's grey or number.
+						local item = PlaceSuggestedKeyTile(section, familyKey, suggestedSlot)
+						-- The helper clears grey and count on the pooled tile; this loop then sets
+						-- them, so a recycled frame never keeps the previous tile's grey or number.
 						local count = ns:PotionFamilyCount(familyKey)
 						item.Icon:SetDesaturated(count == 0)
 						item.chargeCount.Current:SetText(count)
 						item.chargeCount:Show()
-						item.sectionName = "suggested"
-						item.layoutIndex = suggestedSlot
-						item:Show()
 					end
 				end
 

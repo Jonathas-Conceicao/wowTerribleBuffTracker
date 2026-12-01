@@ -2035,8 +2035,10 @@ TryRegisterEvent(eventFrame, "BAG_UPDATE_DELAYED")
 -- Phase 98 (FPOT-01): re-pick the best potion rank on a level change (CHANGED covers level sync,
 -- UP is the real level-up named in CONTEXT; both through the pcall path, a capability check, never
 -- a client check) and when an uncached potion's item data arrives (ITEM_DATA_LOAD_RESULT answers
--- C_Item.RequestLoadItemDataByID; GET_ITEM_INFO_RECEIVED answers a plain GetItemInfo miss). Each
--- branch is a couple of guarded lookups and a no-op on retail, where the family table is empty.
+-- C_Item.RequestLoadItemDataByID; GET_ITEM_INFO_RECEIVED answers a plain GetItemInfo miss). The
+-- level branch does nothing on retail, where the family table is empty. Since Phase 100 the two
+-- item-data events also rebuild a hovered meta tracker tooltip (ns:OnMetaTooltipItemData) on every
+-- client, so they stay registered on retail as well.
 TryRegisterEvent(eventFrame, "PLAYER_LEVEL_CHANGED")
 TryRegisterEvent(eventFrame, "PLAYER_LEVEL_UP")
 TryRegisterEvent(eventFrame, "ITEM_DATA_LOAD_RESULT")
