@@ -397,11 +397,15 @@ local PREVIEW_LOOP = 6
 
 -- All wiped, never reassigned. itemByKey: the CDM item frame matched to the overlay (a reference
 -- only, nothing written on it); itemIDByKey: the cooldownID it was matched under; startByKey: t0;
--- cachedByKey: the last auraDataCached table reference; drainActive: keys whose shade is drawing.
+-- cachedByKey: the last auraDataCached table reference; instanceByKey / expByKey: the last
+-- auraInstanceID / expirationTime read while NOT secret (never a secret value); drainActive: keys
+-- whose shade is drawing.
 local itemByKey = {}
 local itemIDByKey = {}
 local startByKey = {}
 local cachedByKey = {}
+local instanceByKey = {}
+local expByKey = {}
 local drainActive = {}
 local previouslyPresent = {}
 local drainCount = 0
@@ -488,11 +492,31 @@ local function DrainTick(_, elapsed)
 				if not issecretvalue(cid) and cid == itemIDByKey[key] then
 					local cached = item.auraDataCached
 					if not issecretvalue(cached) and ns:CanReadTable(cached) then
+						-- The CDM swaps auraDataCached on every RefreshData (a stack spent, a layout
+						-- pass, a target change), so a new table alone is no re-proc. t0 restarts only
+						-- on a readable new instance or a readable later expiration; when both are
+						-- secret it keeps t0 (a secret-only refresh is not seen, checked in Phase 102).
 						if cached ~= cachedByKey[key] then
-							if cachedByKey[key] ~= nil then
+							cachedByKey[key] = cached
+							local restart = false
+							local inst = item.auraInstanceID
+							if not issecretvalue(inst) and inst ~= nil then
+								if instanceByKey[key] ~= nil and inst ~= instanceByKey[key] then
+									restart = true
+								end
+								instanceByKey[key] = inst
+							end
+							local exp = cached.expirationTime
+							if not issecretvalue(exp) and type(exp) == "number" then
+								local last = expByKey[key]
+								if last ~= nil and exp > last then
+									restart = true
+								end
+								expByKey[key] = exp
+							end
+							if restart then
 								startByKey[key] = now
 							end
-							cachedByKey[key] = cached
 						end
 						local expiration = cached.expirationTime
 						if issecretvalue(expiration) or expiration ~= nil then
@@ -904,6 +928,8 @@ local function PollTick(_, elapsed)
 		if not previouslyPresent[key] then
 			startByKey[key] = now
 			cachedByKey[key] = nil
+			instanceByKey[key] = nil
+			expByKey[key] = nil
 		end
 	end
 	for key in pairs(previouslyPresent) do
@@ -912,6 +938,8 @@ local function PollTick(_, elapsed)
 			itemIDByKey[key] = nil
 			startByKey[key] = nil
 			cachedByKey[key] = nil
+			instanceByKey[key] = nil
+			expByKey[key] = nil
 		end
 	end
 	wipe(previouslyPresent)
@@ -1059,6 +1087,8 @@ function ns:RemoveOverlay(key)
 	itemIDByKey[key] = nil
 	startByKey[key] = nil
 	cachedByKey[key] = nil
+	instanceByKey[key] = nil
+	expByKey[key] = nil
 	previouslyPresent[key] = nil
 	overlays[key] = nil
 	overlayCDMTracked[key] = nil
