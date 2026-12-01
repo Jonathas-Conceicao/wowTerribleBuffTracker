@@ -539,12 +539,25 @@ function ns:TrackerKey(kind, id)
 	return ns.KEY_PREFIX[kind] .. id
 end
 
--- The three non-numeric meta ids, spelled out once so no caller hardcodes "metaSkill:lust" etc.
+-- The six non-numeric meta ids, spelled out once so no caller hardcodes "metaSkill:lust" etc.
+-- Phase 98 (FPOT-01): POT_HEALTH, POT_MANA and POT_REJUV are the Forever potion family keys. The
+-- keys exist on every client; only Providers.lua's Forever block gives them a family.
 ns.META_KEY = {
 	LUST = ns:TrackerKey(ns.KIND.META_SKILL, "lust"),
 	TRINKET = ns:TrackerKey(ns.KIND.META_ITEM, "trinket"),
 	POT = ns:TrackerKey(ns.KIND.META_ITEM, "pot"),
+	POT_HEALTH = ns:TrackerKey(ns.KIND.META_ITEM, "potHealth"),
+	POT_MANA = ns:TrackerKey(ns.KIND.META_ITEM, "potMana"),
+	POT_REJUV = ns:TrackerKey(ns.KIND.META_ITEM, "potRejuv"),
 }
+
+-- Phase 98 (FPOT-01/FPOT-04): filled by Providers.lua inside its Forever block, so both stay empty
+-- on retail (data absence, never a client test here: the Forever flag is not assigned yet at this
+-- point of the file load). Declared here so the predicates below can read them.
+-- potionFamilyKeySet: family key -> true. potionFamilyIcon: family key -> the picked rank's icon,
+-- runtime-only (never persisted), read per tick by Display.
+ns.potionFamilyKeySet = {}
+ns.potionFamilyIcon = {}
 
 -- The kind a key belongs to, or nil for anything malformed or pre-migration.
 function ns:KeyKind(key)
@@ -617,7 +630,8 @@ function ns:SpellKeySpellID(key)
 end
 
 -- True for any entry that renders as a cooldown slot (icon-only, ApplyCooldownSlot) rather than a
--- buff -- a user cooldown, or a bag item with a numeric itemID. Nil-safe.
+-- buff -- a user cooldown, a bag item with a numeric itemID, or (Phase 98) a Forever potion family
+-- meta key (metaItem:potHealth/potMana/potRejuv). Nil-safe.
 function ns:IsCooldownSlotEntry(entry)
 	if not entry then
 		return false
@@ -625,14 +639,35 @@ function ns:IsCooldownSlotEntry(entry)
 	if entry.trackerType == ns.KIND.USER_CD then
 		return true
 	end
-	return entry.trackerType == ns.KIND.META_ITEM and type(entry.itemID) == "number"
+	if entry.trackerType ~= ns.KIND.META_ITEM then
+		return false
+	end
+	return type(entry.itemID) == "number" or ns.potionFamilyKeySet[entry.key] == true
 end
 
 -- True only for a metaItem entry that IS a bag item (a numeric itemID): the item half of
 -- ns:IsCooldownSlotEntry, which is wider only because it also answers true for a user cooldown.
 -- Trinket and Pot have no numeric itemID, so they answer false to both. Nil-safe.
+-- Phase 98: a potion family entry answers false here on purpose (not Editable, no use-spell map).
 function ns:IsBagItemEntry(entry)
 	return entry ~= nil and entry.trackerType == ns.KIND.META_ITEM and type(entry.itemID) == "number"
+end
+
+-- Phase 98 (FPOT-01): true for one of the Forever potion family keys; always false on retail, where
+-- the key set is empty. Nil-safe: a non-string key simply misses.
+function ns:IsPotionFamilyKey(key)
+	return ns.potionFamilyKeySet[key] == true
+end
+
+-- Phase 98: true for a tracked potion family entry (a metaItem entry whose key is a family key).
+function ns:IsPotionFamilyEntry(entry)
+	return entry ~= nil and entry.trackerType == ns.KIND.META_ITEM and ns.potionFamilyKeySet[entry.key] == true
+end
+
+-- Phase 98: the one test for "this slot shows a count from the tracked-count store" -- a bag item
+-- or a potion family entry. Used by Display.lua ApplySlotCount and the CDM tab.
+function ns:HasTrackedItemCount(entry)
+	return ns:IsBagItemEntry(entry) or ns:IsPotionFamilyEntry(entry)
 end
 
 -- The reminder kinds (REM-02, Phase 57.2) and THE reminder test. Every "is this a reminder?"
@@ -1980,6 +2015,16 @@ TryRegisterEvent(eventFrame, "BAG_UPDATE")
 TryRegisterEvent(eventFrame, "PLAYER_EQUIPMENT_CHANGED")
 TryRegisterEvent(eventFrame, "BAG_UPDATE_DELAYED")
 
+-- Phase 98 (FPOT-01): re-pick the best potion rank on a level change (CHANGED covers level sync,
+-- UP is the real level-up named in CONTEXT; both through the pcall path, a capability check, never
+-- a client check) and when an uncached potion's item data arrives (ITEM_DATA_LOAD_RESULT answers
+-- C_Item.RequestLoadItemDataByID; GET_ITEM_INFO_RECEIVED answers a plain GetItemInfo miss). Each
+-- branch is a couple of guarded lookups and a no-op on retail, where the family table is empty.
+TryRegisterEvent(eventFrame, "PLAYER_LEVEL_CHANGED")
+TryRegisterEvent(eventFrame, "PLAYER_LEVEL_UP")
+TryRegisterEvent(eventFrame, "ITEM_DATA_LOAD_RESULT")
+TryRegisterEvent(eventFrame, "GET_ITEM_INFO_RECEIVED")
+
 -- Phase 57.2 review WR-01: the reminder states' missing edge. C_Secrets.ShouldAurasBeSecret() can
 -- flip with no combat edge and no UNIT_AURA (a keystone starting before the pull, ending out of
 -- combat). Blizzard documents this event as fired before a restriction activates and after one
@@ -2238,6 +2283,29 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		-- a player cast, or an item whose catalogue row has not been rebuilt yet.
 		ns:RefreshTrackedItemCooldowns()
 		ns:MarkCooldownsDirty()
+	elseif event == "PLAYER_LEVEL_CHANGED" or event == "PLAYER_LEVEL_UP" then
+		-- Phase 98 (FPOT-01): the payload level is passed on because UnitLevel("player") may still
+		-- answer the old level inside PLAYER_LEVEL_UP. PLAYER_LEVEL_CHANGED is (oldLevel, newLevel,
+		-- real), PLAYER_LEVEL_UP is (level, ...). ns:RefreshPotionFamilies guards the value.
+		local a, b = ...
+		local level = a
+		if event == "PLAYER_LEVEL_CHANGED" then
+			level = b
+		end
+		ns:RefreshPotionFamilies(level)
+		if ns.POTION_FAMILY_KEYS and ns.POTION_FAMILY_KEYS[1] ~= nil then
+			ns:MarkItemCatalogueDirty()
+		end
+	elseif event == "ITEM_DATA_LOAD_RESULT" or event == "GET_ITEM_INFO_RECEIVED" then
+		-- Phase 98 (FPOT-01): an uncached potion's minLevel just arrived. A failed load (success
+		-- false) never re-picks, which together with the once-per-item request in Providers.lua
+		-- rules out a request/event loop (T-98-04). ns:IsPotionFamilyItem guards itemID and is false
+		-- on retail, so the common non-potion event costs one lookup.
+		local itemID, success = ...
+		if ns:IsPotionFamilyItem(itemID) and not issecretvalue(success) and success == true then
+			ns:RefreshPotionFamilies()
+			ns:MarkItemCatalogueDirty()
+		end
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" then
 		ns:MarkCooldownsDirty()
 	elseif event == "BAG_UPDATE" then
