@@ -112,8 +112,11 @@ local parentFrame
 local artFrames = {}
 local shownKeys = {}
 
--- Blizzard's own opacity setting, the one cheap thing it honours. displaySpellActivationOverlays
--- is deliberately NOT honoured: a player who turned Blizzard's procs off may still want TBT's.
+-- Blizzard's own opacity setting, followed while it is above 0. TBT overlays are user-created, so
+-- turning Blizzard's alerts off does not turn TBT's off: displaySpellActivationOverlays is not
+-- honoured, and an opacity of 0 draws at full opacity. On retail the "Spell Alert Opacity" slider
+-- is the only alerts switch, and its 0 is "off" (it sets displaySpellActivationOverlays to false),
+-- so honouring 0 would hide the art while the proc sound still played.
 local OPACITY_CVAR = "spellActivationOverlayOpacity"
 local OPACITY_CVAR_LOWER = OPACITY_CVAR:lower()
 
@@ -123,7 +126,7 @@ local function OverlayOpacity()
 		return 1
 	end
 	local value = tonumber(raw)
-	if value and value >= 0 and value <= 1 then
+	if value and value > 0 and value <= 1 then
 		return value
 	end
 	return 1
