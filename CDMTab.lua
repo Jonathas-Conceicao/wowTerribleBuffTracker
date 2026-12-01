@@ -2994,6 +2994,65 @@ local TRACKER_FIELDS = {
 		end,
 		"Needs a timed aura. Drains over the time left."
 	),
+	-- PROC-11: Merge Mode only. Written only when the user ticks or unticks it (touched).
+	{
+		id = "overlayHideBuff",
+		entryKey = "hideBuff",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+			check:SetSize(24, 24)
+			check:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+			check:SetChecked(false)
+
+			local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+			label:SetText("Hide the buff's icon or bar")
+
+			local state = { check = check, label = label, touched = false }
+			check:SetScript("OnClick", function()
+				state.touched = true
+				onChange()
+			end)
+			check:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText("Hide the buff's icon or bar", 1, 0.82, 0)
+				GameTooltip:AddLine(
+					"Merge Mode only: hides this buff's icon or bar from TBT's display while the overlay is in Overlays. With Merge Mode off, Blizzard's own viewer still shows it. The Cooldown Manager keeps tracking the buff.",
+					1,
+					1,
+					1,
+					true
+				)
+				GameTooltip:Show()
+			end)
+			check:SetScript("OnLeave", function()
+				GameTooltip:Hide()
+			end)
+
+			return state, y - 26
+		end,
+		reset = function(state)
+			state.original = nil
+			state.touched = false
+			state.check:SetChecked(false)
+		end,
+		prefill = function(state, entry)
+			state.original = entry.hideBuff == true or nil
+			state.touched = false
+			state.check:SetChecked(entry.hideBuff == true)
+		end,
+		read = function(state)
+			if state.touched then
+				return state.check:GetChecked() and true or nil
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	},
 	{
 		id = "coverAllRanks",
 		entryKey = "coverAllRanks",
