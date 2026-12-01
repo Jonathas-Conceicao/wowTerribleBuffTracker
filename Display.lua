@@ -420,17 +420,31 @@ local function AppendBlizzardBody(getter, id)
 	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then
 		return false
 	end
+	-- Phase 100 review WR-03: each line keeps its own wrapText and leftOffset, as Blizzard's
+	-- AddLineDataText does. Line processors (money frames, socket textures, recolouring) are not
+	-- replayed; the sell-price line is dropped because without its money frame it is a bare label.
+	local sellPriceType = Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice
 	for i = 2, #data.lines do
 		local line = data.lines[i]
 		local left = type(line) == "table" and line.leftText or nil
-		if not issecretvalue(left) and type(left) == "string" then
+		local lineType = type(line) == "table" and line.type or nil
+		local isSellPrice = sellPriceType ~= nil and not issecretvalue(lineType) and lineType == sellPriceType
+		if not isSellPrice and not issecretvalue(left) and type(left) == "string" then
+			local wrap = line.wrapText
+			if issecretvalue(wrap) or wrap ~= true then
+				wrap = false
+			end
+			local offset = line.leftOffset
+			if issecretvalue(offset) or type(offset) ~= "number" then
+				offset = nil
+			end
 			local lr, lg, lb = TooltipLineColor(line.leftColor)
 			local right = line.rightText
 			if not issecretvalue(right) and type(right) == "string" then
 				local rr, rg, rb = TooltipLineColor(line.rightColor)
-				GameTooltip:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
+				GameTooltip:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb, wrap, offset)
 			else
-				GameTooltip:AddLine(left, lr, lg, lb, true)
+				GameTooltip:AddLine(left, lr, lg, lb, wrap, offset)
 			end
 		end
 	end
