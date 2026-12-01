@@ -232,6 +232,13 @@ local APPEARANCE_FIELDS = {
 		end
 		return type(v) == "string" and INDICATOR_STORED[v] == true, v
 	end,
+	-- PROC-11: off is the default and is stored as absent.
+	hideBuff = function(v)
+		if v == nil or v == false then
+			return true, nil
+		end
+		return v == true, true
+	end,
 }
 
 -- Writes only the listed fields that are appearance fields; validates all first, writes nothing on
@@ -261,6 +268,9 @@ function ns:SetOverlayAppearance(key, values, keys)
 		entry[name] = box[1]
 	end
 	ns:RefreshOverlays()
+	if ns.QueueMergeShownSlots then
+		ns:QueueMergeShownSlots()
+	end
 	return true
 end
 
@@ -824,6 +834,9 @@ function ns:ResolveOverlayCooldownIDs()
 	-- The Overlays tab's tile warning follows, only on a real change (mid-drag it is left pending).
 	if TrackedSetChanged() then
 		RefreshOverlayTiles()
+		if ns.QueueMergeShownSlots then
+			ns:QueueMergeShownSlots()
+		end
 	end
 end
 
@@ -1051,6 +1064,9 @@ function ns:RemoveOverlay(key)
 	overlayCDMTracked[key] = nil
 	overlayCDMShadowed[key] = nil
 	ns:RefreshOverlays()
+	if ns.QueueMergeShownSlots then
+		ns:QueueMergeShownSlots()
+	end
 end
 
 -- Moves an overlay between the active section and Not Displayed; any other section is ignored.
@@ -1064,6 +1080,9 @@ function ns:SetOverlaySection(key, section)
 		ns:HideOverlayArt(key)
 	end
 	ns:RefreshOverlays()
+	if ns.QueueMergeShownSlots then
+		ns:QueueMergeShownSlots()
+	end
 end
 
 function ns:SetOverlayLayoutOrder(key, order)
@@ -1083,6 +1102,18 @@ end
 -- resolve. The tile tooltip names that case only when it is true.
 function ns:IsOverlayShadowedInCDM(key)
 	return overlayCDMShadowed[key] == true
+end
+
+-- PROC-11: whether the overlay matched to this CDM item asks for the buff's own icon or bar to be
+-- left out of Merge Mode's display. Read by the event-driven publish pass in MergeMode.lua, never
+-- per frame; allocates nothing. Before the first resolve the map is empty and this answers false.
+function ns:IsCooldownIDHiddenByOverlay(cooldownID)
+	if cooldownID == nil or issecretvalue(cooldownID) then
+		return false
+	end
+	local key = cooldownIDToKey[cooldownID]
+	local entry = key and ns.db and ns.db.overlays and ns.db.overlays[key]
+	return entry ~= nil and entry ~= false and entry.hideBuff == true and entry.section == ns.OVERLAY_SECTION_KEY
 end
 
 ---------------------------------------------------------------------------------------------------

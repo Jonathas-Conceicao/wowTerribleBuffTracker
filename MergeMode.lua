@@ -660,7 +660,20 @@ function ns:RefreshMergeShownSlots()
 				entry.cdmFrameVisible = not previewing
 					or (visibleSeen > 0 and visibleCooldownIDs[entry.cooldownID] == true)
 
-				if publishWhole or seen == 0 or shownCooldownIDs[entry.cooldownID] then
+				-- PROC-11: an overlay that hides its buff's icon or bar leaves the slot unpublished,
+				-- even for the whole-published Tracked Buffs. Not publishing means no cell is
+				-- attached, so Blizzard's frame goes back to its parked viewer through the existing
+				-- STEAL-15 release path (a plain C SetPoint, the same state as Merge Mode off). The
+				-- frame stays in viewer.itemFramePool, so the overlay's reads keep working. No
+				-- SetAlpha: MergeReanchor rejects it, invisible frames stay hoverable. Never while
+				-- previewing: the user must see the buff to configure it.
+				local hiddenByOverlay = false
+				if not previewing and ns.IsCooldownIDHiddenByOverlay then
+					hiddenByOverlay = ns:IsCooldownIDHiddenByOverlay(entry.cooldownID)
+				end
+				if hiddenByOverlay then
+					entry.cdmShown = false
+				elseif publishWhole or seen == 0 or shownCooldownIDs[entry.cooldownID] then
 					shown[#shown + 1] = entry
 				end
 			end
