@@ -1677,8 +1677,220 @@ local itemIconFallback = {}
 -- wiped by ns:RefreshItemCatalogue and is the only correct source for a tracked item's count.
 local itemTrackedCounts = {}
 
+-- Phase 98 (FPOT-01/FPOT-04): the Forever potion families behind metaItem:potHealth, potMana and
+-- potRejuv. Forever item IDs only, verified on wowhead.com/forever (98-RESEARCH.md). The Health
+-- family includes the Forever Discolored Healing Potion line, per the locked CONTEXT rule that
+-- Forever-specific additions are included. Within each `items` list the ORDER IS THE TIE-BREAK at
+-- equal required level (earlier wins), which is why the plain potions come first; the pick itself
+-- ranks by the runtime required level, never by position. Excluded by name: Combat Healing Potion,
+-- Combat Mana Potion, the Battleground Draughts and Wildvine Potion (classic-era items, not Forever
+-- additions, not family-named). The field is named `items` so scripts/reminders-doc-check.js never
+-- parses it. Required levels are NOT stored: they are read at runtime from C_Item.GetItemInfo.
+-- Empty on retail, so every structure derived below is empty there too.
+local POTION_FAMILY_DEFS = {}
+if ns.CLIENT_IS_FOREVER then
+	POTION_FAMILY_DEFS = {
+		{
+			key = ns.META_KEY.POT_HEALTH,
+			label = "Health Potion",
+			items = { 118, 858, 929, 1710, 3928, 13446, 4596, 247239, 247240, 247241, 247242, 241650 },
+		},
+		{
+			key = ns.META_KEY.POT_MANA,
+			label = "Mana Potion",
+			items = { 2455, 3385, 3827, 6149, 13443, 13444 },
+		},
+		{
+			key = ns.META_KEY.POT_REJUV,
+			label = "Rejuvenation Potion",
+			items = { 2456, 18253 },
+		},
+	}
+end
+
+-- Derived once at file load from POTION_FAMILY_DEFS. ns.POTION_FAMILY_KEYS is the ordered list the
+-- Suggested tiles walk (Health, Mana, Rejuvenation); potionFamilyDefByKey maps key -> def and
+-- potionItemFamilyKey maps itemID -> family key. ns.potionFamilyKeySet is Core.lua's table.
+ns.POTION_FAMILY_KEYS = {}
+local potionFamilyDefByKey = {}
+local potionItemFamilyKey = {}
+for _, def in ipairs(POTION_FAMILY_DEFS) do
+	ns.POTION_FAMILY_KEYS[#ns.POTION_FAMILY_KEYS + 1] = def.key
+	potionFamilyDefByKey[def.key] = def
+	ns.potionFamilyKeySet[def.key] = true
+	for _, itemID in ipairs(def.items) do
+		potionItemFamilyKey[itemID] = def.key
+	end
+end
+
+-- Runtime-only pick state (never persisted, never written to ns.db):
+--   potionMinLevel           itemID -> required level, memoised only on a readable answer
+--   potionMinLevelRequested  itemID -> true once RequestLoadItemDataByID was asked (once a session)
+--   potionItemUseSpell       itemID -> use-spell (memo)
+--   potionUseSpellToItem     use-spell -> itemID (the decrement provider's one lookup)
+--   potionFamilyBest         family key -> picked itemID, or nil when none is held and usable
+--   potionFamilyCount        family key -> the picked item's count, 0 when none
+--   potionPlayerLevelHint    the last readable level-event payload, or nil
+local potionMinLevel = {}
+local potionMinLevelRequested = {}
+local potionItemUseSpell = {}
+local potionUseSpellToItem = {}
+local potionFamilyBest = {}
+local potionFamilyCount = {}
+local potionPlayerLevelHint = nil
+
+-- The required level of one potion, or nil when unknown. In combat (allowLoad falsy) only the memo
+-- answers: no API call at all. Out of combat a miss asks the client to load the item's data, at
+-- most once per item per session (T-98-04); the arriving load event re-picks. IsUsableItem is
+-- never used (locked: measured dynamic on Forever).
+local function PotionMinLevel(itemID, allowLoad)
+	local cached = potionMinLevel[itemID]
+	if cached ~= nil then
+		return cached
+	end
+	if not allowLoad then
+		return nil
+	end
+	local _, _, _, _, minLevel = C_Item.GetItemInfo(itemID)
+	if not issecretvalue(minLevel) and type(minLevel) == "number" then
+		potionMinLevel[itemID] = minLevel
+		return minLevel
+	end
+	if potionMinLevelRequested[itemID] == nil and C_Item.RequestLoadItemDataByID then
+		potionMinLevelRequested[itemID] = true
+		pcall(C_Item.RequestLoadItemDataByID, itemID)
+	end
+	return nil
+end
+
+-- The player's level for the pick: the larger of UnitLevel and the last level-event payload (which
+-- UnitLevel may lag behind inside PLAYER_LEVEL_UP), whichever is readable, or nil.
+local function PotionPlayerLevel()
+	local level = UnitLevel("player")
+	if issecretvalue(level) or type(level) ~= "number" then
+		level = nil
+	end
+	local hint = potionPlayerLevelHint
+	if level and hint then
+		return math.max(level, hint)
+	end
+	return level or hint
+end
+
+-- The one per-family pick, shared by the full refresh and the in-combat re-pick. The best item is
+-- the HELD item with the highest required level at or below `level`; the strict greater-than keeps
+-- the earlier-listed item at equal level. skipItemID (the potion just used) is left out because the
+-- bag count may not have caught up with the use yet. Allocation-free.
+local function PickPotionFamily(def, level, allowLoad, skipItemID)
+	local items = def.items
+	local best, bestCount, bestMinLevel = nil, 0, -1
+	for i = 1, #items do
+		local itemID = items[i]
+		if allowLoad and potionItemUseSpell[itemID] == nil then
+			local _, useSpellID = C_Item.GetItemSpell(itemID)
+			if not issecretvalue(useSpellID) and type(useSpellID) == "number" then
+				potionItemUseSpell[itemID] = useSpellID
+				potionUseSpellToItem[useSpellID] = itemID
+			end
+		end
+		if itemID ~= skipItemID then
+			local count = C_Item.GetItemCount(itemID)
+			if not issecretvalue(count) and type(count) == "number" and count > 0 then
+				local minLevel = PotionMinLevel(itemID, allowLoad)
+				if minLevel ~= nil and minLevel <= level and minLevel > bestMinLevel then
+					best = itemID
+					bestCount = count
+					bestMinLevel = minLevel
+				end
+			end
+		end
+	end
+
+	local key = def.key
+	potionFamilyBest[key] = best
+	potionFamilyCount[key] = bestCount
+
+	-- Icon: the picked rank's; with nothing held, the rank-1 icon until something was ever picked
+	-- (a previously picked icon is kept when the family empties).
+	local iconItemID = best
+	if not iconItemID and ns.potionFamilyIcon[key] == nil then
+		iconItemID = items[1]
+	end
+	if iconItemID then
+		local _, _, _, _, icon = C_Item.GetItemInfoInstant(iconItemID)
+		if not issecretvalue(icon) and type(icon) == "number" then
+			ns.potionFamilyIcon[key] = icon
+		end
+	end
+
+	-- A tracked family shows its count from the tracked-count store: 0, never nil, when none held.
+	if ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key] then
+		itemTrackedCounts[key] = bestCount
+	end
+end
+
+-- Phase 98 (FPOT-01): re-picks every potion family. levelOverride is a level-event payload; a
+-- readable one is kept as the level hint so a later rebuild (which passes none) cannot undo it
+-- while UnitLevel still lags. In combat the pick uses cached required levels only. A no-op on
+-- retail, where the family table is empty.
+function ns:RefreshPotionFamilies(levelOverride)
+	if POTION_FAMILY_DEFS[1] == nil then
+		return
+	end
+	if not issecretvalue(levelOverride) and type(levelOverride) == "number" then
+		potionPlayerLevelHint = levelOverride
+	end
+	local level = PotionPlayerLevel()
+	if not level then
+		return
+	end
+	local allowLoad = not InCombatLockdown()
+	for i = 1, #POTION_FAMILY_DEFS do
+		PickPotionFamily(POTION_FAMILY_DEFS[i], level, allowLoad, nil)
+	end
+	ns:MarkCooldownsDirty()
+end
+
+-- The picked rank's count for a family key, 0 when none is held (or on retail).
+function ns:PotionFamilyCount(key)
+	return potionFamilyCount[key] or 0
+end
+
+-- True when itemID belongs to a potion family; false for a secret or non-number and on retail.
+function ns:IsPotionFamilyItem(itemID)
+	if issecretvalue(itemID) or type(itemID) ~= "number" then
+		return false
+	end
+	return potionItemFamilyKey[itemID] ~= nil
+end
+
+-- Phase 98: called once, at tracker creation, by AddSuggestedTracker (Plan 02), modelled on
+-- ns:SeedItemTracker. The refresh writes the tracked count (the entry already exists); the
+-- cooldown is seeded from the picked item, or rank 1 (every Forever potion shares one cooldown).
+-- The picked item ID and icon are never written to the entry.
+function ns:SeedPotionFamilyTracker(key, entry)
+	local def = potionFamilyDefByKey[key]
+	if not entry or not def then
+		return
+	end
+	ns:RefreshPotionFamilies()
+
+	local start, duration, enable = C_Item.GetItemCooldown(potionFamilyBest[key] or def.items[1])
+	local readableStart = not issecretvalue(start) and type(start) == "number"
+	local readableDuration = not issecretvalue(duration) and type(duration) == "number"
+	local readableEnable = not issecretvalue(enable) and enable
+	if readableStart and readableDuration and readableEnable and duration > 0 then
+		entry.duration = duration
+		ns.cooldownStarts[key] = start
+	else
+		-- Creation rule, as ns:SeedItemTracker: a brand-new tracker has no stamp to preserve.
+		ns.cooldownStarts[key] = nil
+	end
+end
+
 -- Rebuilds the consumables catalogue unconditionally and clears the dirty flag. No return value.
 -- Never call this from a render path -- see the header comment above.
+-- Phase 98 (FPOT-01): ends by re-picking the potion families, so the Suggested tiles read a fresh pick.
 function ns:RefreshItemCatalogue()
 	wipe(itemCatalogueIDs)
 	wipe(itemCatalogueIcons)
@@ -1784,6 +1996,9 @@ function ns:RefreshItemCatalogue()
 	-- refilling from the bags alone would silently un-register exactly the items that most need
 	-- to stay registered. Re-register from ns.db.trackedBuffs, which does not depend on the bags.
 	ns:RegisterAllTrackedItemUseSpells()
+
+	-- Phase 98 (FPOT-01): a CDM open or a coalesced BAG_UPDATE redraw reads a fresh potion pick.
+	ns:RefreshPotionFamilies()
 
 	itemCatalogueDirty = false
 end
@@ -1902,26 +2117,38 @@ end
 -- ITEM-05 (a shared cooldown shows up for free), with no spell-category table. Not combat-gated:
 -- PATTERNS.md section 8 is explicit that only the count reconcile below is. Allocates nothing;
 -- iterates in place. No return value.
+-- Phase 98 (FPOT-02): a potion family entry is stamped too, read from the picked item, else rank 1
+-- (every Forever potion shares one cooldown, so any family item answers).
 function ns:RefreshTrackedItemCooldowns()
 	if not ns.db or not ns.db.trackedBuffs then
 		return
 	end
 	for key, entry in pairs(ns.db.trackedBuffs) do
-		if ns:IsBagItemEntry(entry) then
-			-- issecretvalue() before type()/truthiness -- the same ordering as ns:SeedItemTracker
-			-- above, and the worked example this whole project cites (Providers.lua ~line 970).
-			local start, duration, enable = C_Item.GetItemCooldown(entry.itemID)
-			local readableStart = not issecretvalue(start) and type(start) == "number"
-			local readableDuration = not issecretvalue(duration) and type(duration) == "number"
-			local readableEnable = not issecretvalue(enable) and enable
-			if readableStart and readableDuration and readableEnable and duration > 0 then
-				entry.duration = duration
-				ns.cooldownStarts[key] = start
+		if ns:IsBagItemEntry(entry) or ns:IsPotionFamilyEntry(entry) then
+			local itemID = entry.itemID
+			if type(itemID) ~= "number" then
+				itemID = potionFamilyBest[key]
+				if not itemID then
+					local def = potionFamilyDefByKey[key]
+					itemID = def and def.items[1]
+				end
 			end
-			-- On ANY other outcome, leave both exactly as they were -- never clear, never zero,
-			-- never error. A zero/unreadable duration means "not on cooldown right now", not an
-			-- error, and the existing stamp expires on its own clock inside ApplyUserCooldown
-			-- (Display.lua) -- clearing it here is what would break ITEM-09.
+			if itemID then
+				-- issecretvalue() before type()/truthiness -- the same ordering as ns:SeedItemTracker
+				-- above, and the worked example this whole project cites (Providers.lua ~line 970).
+				local start, duration, enable = C_Item.GetItemCooldown(itemID)
+				local readableStart = not issecretvalue(start) and type(start) == "number"
+				local readableDuration = not issecretvalue(duration) and type(duration) == "number"
+				local readableEnable = not issecretvalue(enable) and enable
+				if readableStart and readableDuration and readableEnable and duration > 0 then
+					entry.duration = duration
+					ns.cooldownStarts[key] = start
+				end
+				-- On ANY other outcome, leave both exactly as they were -- never clear, never zero,
+				-- never error. A zero/unreadable duration means "not on cooldown right now", not an
+				-- error, and the existing stamp expires on its own clock inside ApplyUserCooldown
+				-- (Display.lua) -- clearing it here is what would break ITEM-09.
+			end
 		end
 	end
 end
@@ -1929,6 +2156,8 @@ end
 -- Reconciles every tracked item's count against C_Item.GetItemCount and prunes orphaned keys
 -- (D-03). Combat-gated internally, so callers may call it unconditionally from any branch. No
 -- return value.
+-- Phase 98 (FPOT-01): also re-picks the potion families, which writes the tracked family counts;
+-- tracked family keys survive the prune below because they are in ns.db.trackedBuffs.
 function ns:ReconcileTrackedItemCounts()
 	if InCombatLockdown() then
 		return
@@ -1936,6 +2165,8 @@ function ns:ReconcileTrackedItemCounts()
 	if not ns.db or not ns.db.trackedBuffs then
 		return
 	end
+
+	ns:RefreshPotionFamilies()
 
 	for key, entry in pairs(ns.db.trackedBuffs) do
 		if ns:IsBagItemEntry(entry) then
@@ -2136,12 +2367,88 @@ end
 
 local MetaItemBagProvider = CreateFromMixins(SpellProviderBaseMixin, MetaItemBagProviderMixin)
 
+-- MetaItemPotionFamilyProviderMixin (Phase 98, FPOT-01/FPOT-02) -- the Forever potion families'
+-- landed-use decrement and display info. Registered only when the family table is non-empty, so
+-- retail casts never visit it.
+local MetaItemPotionFamilyProviderMixin = {}
+
+function MetaItemPotionFamilyProviderMixin:GetEventInterests()
+	return { "UNIT_SPELLCAST_SUCCEEDED" }
+end
+
+-- Args from UNIT_SPELLCAST_SUCCEEDED: unit (string), castGUID (string), spellID (number).
+-- EVERY PATH RETURNS NIL (T-47-04): a truthy return would become a phantom timer. Only the shown
+-- rank's count drops (a different held rank's use leaves the tile's number alone); when it reaches
+-- 0 that one family is re-picked from cached required levels and GetItemCount, skipping the used
+-- item, so the tile greys only when the family is truly empty. No table constructor.
+function MetaItemPotionFamilyProviderMixin:OnTrigger(event, unit, _, spellID)
+	if event ~= "UNIT_SPELLCAST_SUCCEEDED" then
+		return nil
+	end
+	if unit ~= "player" then
+		return nil
+	end
+	if type(spellID) ~= "number" then
+		return nil
+	end
+	local itemID = potionUseSpellToItem[spellID]
+	if itemID == nil then
+		return nil
+	end
+
+	local key = potionItemFamilyKey[itemID]
+	local tracked = ns.db and ns.db.trackedBuffs
+	if key and tracked and tracked[key] and potionFamilyBest[key] == itemID then
+		local current = itemTrackedCounts[key]
+		if current ~= nil then
+			itemTrackedCounts[key] = math.max(0, current - 1)
+			potionFamilyCount[key] = itemTrackedCounts[key]
+			if itemTrackedCounts[key] == 0 then
+				local level = PotionPlayerLevel()
+				if level then
+					PickPotionFamily(potionFamilyDefByKey[key], level, false, itemID)
+				end
+			end
+		end
+	end
+
+	-- Any family potion shares the one potion cooldown: re-stamp every tracked item.
+	if key then
+		ns:RefreshTrackedItemCooldowns()
+		ns:MarkCooldownsDirty()
+	end
+
+	return nil
+end
+
+-- Pooled info for a family key: the picked rank's icon (or rank 1's, memoised at most once per
+-- key), duration 0 and spellID nil -- never nil info.
+function MetaItemPotionFamilyProviderMixin:GetDisplayInfo(key)
+	local def = potionFamilyDefByKey[key]
+	if not def then
+		return nil
+	end
+	local icon = ns.potionFamilyIcon[key]
+	if icon == nil then
+		local _, _, _, _, rankOneIcon = C_Item.GetItemInfoInstant(def.items[1])
+		if not issecretvalue(rankOneIcon) and type(rankOneIcon) == "number" then
+			ns.potionFamilyIcon[key] = rankOneIcon
+			icon = rankOneIcon
+		end
+	end
+	return UnresolvedDisplayInfo(key, def.label, icon or 134400)
+end
+
+local MetaItemPotionFamilyProvider = CreateFromMixins(SpellProviderBaseMixin, MetaItemPotionFamilyProviderMixin)
+
 -- Provider registry, one row per kind served (53-CONTEXT "Parsers and constants" — provider names
 -- follow the scheme):
 --   MetaItemTrinketProvider  -- ns.META_KEY.TRINKET (metaItem)
 --   MetaItemPotProvider      -- ns.META_KEY.POT (metaItem)
 --   MetaSkillLustProvider    -- ns.META_KEY.LUST (metaSkill)
 --   MetaItemBagProvider      -- ns.KIND.META_ITEM bag items, per-itemID (dynamic; never a proc)
+--   MetaItemPotionFamilyProvider -- ns.META_KEY.POT_HEALTH/POT_MANA/POT_REJUV (metaItem; Forever
+--                               only, Phase 98; inserted below only when the family table is set)
 --   UserSpellProvider        -- ns.KIND.USER_BUFF, ns.KIND.USER_CD, and
 --                               both reminder kinds (USER_REMINDER, META_REMINDER -- Phase 57.4)
 ns.providers = {
@@ -2151,6 +2458,10 @@ ns.providers = {
 	MetaItemBagProvider,
 	UserSpellProvider,
 }
+-- Phase 98: data-driven, before UserSpellProvider; retail (empty table) never registers it.
+if POTION_FAMILY_DEFS[1] ~= nil then
+	table.insert(ns.providers, #ns.providers, MetaItemPotionFamilyProvider)
+end
 
 -- D-08/D-09/D-10/D-11: Key-to-provider dispatch map for ns:GetDisplayInfoForKey.
 -- LOCAL to Providers.lua by design (D-09) — future meta-providers update the map here,
@@ -2160,6 +2471,10 @@ local keyToProvider = {
 	[ns.META_KEY.POT] = MetaItemPotProvider,
 	[ns.META_KEY.LUST] = MetaSkillLustProvider,
 }
+-- Phase 98: the potion family keys (none on retail).
+for _, def in ipairs(POTION_FAMILY_DEFS) do
+	keyToProvider[def.key] = MetaItemPotionFamilyProvider
+end
 
 -- META-01 (D-10): memoises ns:IsSuggestedKeyResolvable answers per key, for the lifetime of the
 -- session. Module-local — never exported.
