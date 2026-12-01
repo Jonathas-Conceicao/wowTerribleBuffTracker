@@ -399,7 +399,8 @@ local function CreateIconFrame(parent)
 		local hoveredItemID = ns:ItemKeyItemID(self.spellID)
 		if hoveredItemID then
 			-- A metaItem key is always a meta tracker: the item body comes from the shared meta
-			-- helper under the TBT Meta Tracker header (it shares the uncached fallback).
+			-- helper under the TBT Meta Tracker header. It is built from C_TooltipInfo, not
+			-- SetItemByID; for an uncached item the helper re-runs this OnEnter once the data loads.
 			ns:ShowMetaTrackerTooltip(self, self.spellID)
 			local heldCount = ns:TrackedItemCount(self.spellID) or ns:ItemCatalogueCount(hoveredItemID)
 			if type(heldCount) == "number" then

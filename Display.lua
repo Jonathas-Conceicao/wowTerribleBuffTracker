@@ -435,6 +435,38 @@ local function AppendBlizzardBody(getter, id)
 	end
 end
 
+-- Phase 100 review WR-01: a hand-built tooltip is never rebuilt by Blizzard when an uncached item's
+-- data arrives, so a meta tooltip shown for one asks the client to load it, once per item per
+-- session, and remembers the hovered frame. Core.lua's ITEM_DATA_LOAD_RESULT / GET_ITEM_INFO_RECEIVED
+-- branch calls ns:OnMetaTooltipItemData, which re-runs that frame's own OnEnter if the tooltip is
+-- still on it, so the caller's extra lines (the CDM tile's bag count) are rebuilt too. No polling.
+local metaItemDataRequested = {}
+local pendingMetaItemFrame, pendingMetaItemID = nil, nil
+
+local function WaitForMetaItemData(frame, itemID)
+	if metaItemDataRequested[itemID] or not C_Item.RequestLoadItemDataByID then
+		return
+	end
+	metaItemDataRequested[itemID] = true
+	pendingMetaItemFrame, pendingMetaItemID = frame, itemID
+	pcall(C_Item.RequestLoadItemDataByID, itemID)
+end
+
+function ns:OnMetaTooltipItemData(itemID, success)
+	local frame = pendingMetaItemFrame
+	if not frame or issecretvalue(itemID) or itemID ~= pendingMetaItemID then
+		return
+	end
+	pendingMetaItemFrame, pendingMetaItemID = nil, nil
+	if issecretvalue(success) or success ~= true or not GameTooltip:IsOwned(frame) then
+		return
+	end
+	local onEnter = frame:GetScript("OnEnter")
+	if onEnter then
+		onEnter(frame)
+	end
+end
+
 -- Every meta tracker tooltip (bar, icon, reminder overlay, CDM tab tile) is built here: the header,
 -- one grey line saying what it tracks, Blizzard's own spell or item body when the client supplies
 -- it, then TBT's own lines. frame anchors the tooltip; proc and opts may be nil.
@@ -459,6 +491,10 @@ function ns:ShowMetaTrackerTooltip(frame, key, proc, opts)
 	local tooltipInfo = C_TooltipInfo
 	local spellResolves = false
 	if itemID then
+		local cachedName = C_Item.GetItemNameByID(itemID)
+		if issecretvalue(cachedName) or type(cachedName) ~= "string" then
+			WaitForMetaItemData(frame, itemID)
+		end
 		AppendBlizzardBody(tooltipInfo and tooltipInfo.GetItemByID, itemID)
 	elseif spellID then
 		spellResolves = C_Spell.GetSpellInfo(spellID) ~= nil

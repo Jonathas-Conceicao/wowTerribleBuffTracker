@@ -2319,6 +2319,10 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		-- rules out a request/event loop (T-98-04). ns:IsPotionFamilyItem guards itemID and is false
 		-- on retail, so the common non-potion event costs one lookup.
 		local itemID, success = ...
+		-- Phase 100 review WR-01: a meta tooltip hovered on this uncached item rebuilds itself.
+		if ns.OnMetaTooltipItemData then
+			ns:OnMetaTooltipItemData(itemID, success)
+		end
 		if ns:IsPotionFamilyItem(itemID) and not issecretvalue(success) and success == true then
 			ns:RefreshPotionFamilies()
 			ns:MarkItemCatalogueDirty()
