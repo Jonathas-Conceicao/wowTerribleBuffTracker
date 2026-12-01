@@ -143,6 +143,7 @@ local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
 	local f = stackFrameOf[itemFrame]
 	if not stackKind then
 		if f then
+			f.active = false
 			f:Hide()
 		end
 		stackSeen[itemFrame] = nil
@@ -176,6 +177,7 @@ local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
 
 	local cellScale = cell:GetScale()
 	if issecretvalue(cellScale) or not (cellScale > 0 and cellScale < math.huge) then
+		f.active = false
 		f:Hide()
 		stackSeen[itemFrame] = nil
 		return
@@ -209,7 +211,10 @@ local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
 		f:SetFrameLevel(level + 20)
 	end
 
-	-- A pooled frame may now show another spell: its text is re-set from the current table.
+	-- A pooled frame may now show another spell: its text is re-set from the current table. Only an
+	-- active frame (cleared on every hide path above and on release) is refreshed by
+	-- ns:RefreshMergedStacks, so a number hidden on purpose never comes back from an aura refresh.
+	f.active = true
 	stackSeen[itemFrame] = nil
 	UpdateStack(itemFrame, f)
 end
@@ -473,8 +478,10 @@ local function ReleaseItem(itemFrame)
 		itemFrame:SetPoint("TOPLEFT", viewer, "TOPLEFT", 0, 0)
 	end
 	RestoreBlizzardStyle(itemFrame, viewer)
-	if stackFrameOf[itemFrame] then
-		stackFrameOf[itemFrame]:Hide()
+	local sf = stackFrameOf[itemFrame]
+	if sf then
+		sf.active = false
+		sf:Hide()
 	end
 	stackSeen[itemFrame] = nil
 	origPoint[itemFrame], origRel[itemFrame], origRelPoint[itemFrame] = nil, nil, nil
@@ -697,7 +704,7 @@ function ns:RefreshMergedStacks()
 	end
 	for itemFrame in pairs(placedOn) do
 		local f = stackFrameOf[itemFrame]
-		if f then
+		if f and f.active then
 			UpdateStack(itemFrame, f)
 		end
 	end
