@@ -2227,10 +2227,12 @@ end
 -- these functions -- do not call it from a field def.
 
 -- The Duration box shared by the duration field (General, x 16, with its ADD-05 suggestion state)
--- and the buff Duration field (Advanced, x 32, Phase 74), unified in the Phase 77 cleanup.
-local function BuildDurationRow(row, y, onChange, x)
+-- and the buff Duration field (Advanced, x 32, Phase 74), unified in the Phase 77 cleanup. Phase 99
+-- (LEAD-01) adds a third caller, the reminder Lead time box (General, x 16), which passes its own
+-- labelText; the two Duration callers omit it and keep the Duration label.
+local function BuildDurationRow(row, y, onChange, x, labelText)
 	local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	label:SetText("Duration (30, 45s, 2m):")
+	label:SetText(labelText or "Duration (30, 45s, 2m):")
 	label:SetPoint("TOPLEFT", row, "TOPLEFT", x, y)
 
 	y = y - 18
@@ -3051,9 +3053,100 @@ local TRACKER_FIELDS = {
 		end,
 	},
 	{
+		-- Phase 99 (LEAD-01, LEAD-02): how long before a reminder's buff ends the reminder shows,
+		-- right under Duration and typed like it. Reminders only, user and class-buff: only a
+		-- reminder has a lead window. With no saved lead time the box shows the default
+		-- (ns:DefaultReminderLead, 10% of Duration, at least 1s) and follows Duration until the
+		-- user types in it; on confirm that shown value is saved like a typed one. A saved lead
+		-- time is the user's and is never replaced by the default.
+		id = "leadTime",
+		entryKey = "leadTime",
+		tab = "general",
+		visible = function(_, ctx)
+			return ns.REMINDER_KINDS[ctx.kind] == true
+		end,
+		build = function(row, y, onChange, dialog)
+			local label, box, nextY = BuildDurationRow(row, y, onChange, 16, "Lead time (30, 45s, 2m):")
+			-- Captured once: duration is built before this def, as spellID is before duration.
+			local durationState = dialog.GetFieldState("duration")
+			return { editBox = box, label = label, durationState = durationState }, nextY
+		end,
+		reset = function(state)
+			ResetDurationBox(state)
+			state.suggestedFor = nil
+			state.suggestionText = nil
+		end,
+		prefill = function(state, entry)
+			if type(entry.leadTime) == "number" and entry.leadTime > 0 then
+				PrefillDurationBox(state, entry.leadTime)
+			end
+			-- No suggestion text recorded, so update never mistakes a saved value for its own
+			-- suggestion and never overwrites it (LEAD-02). An entry with no saved lead time
+			-- stays empty here, and update fills the default.
+			state.suggestedFor = nil
+			state.suggestionText = nil
+		end,
+		-- Same shape as duration's ADD-05 suggestion. This runs after duration's own update in
+		-- the same RefreshState pass, so it sees Duration's suggestion too.
+		update = function(state, ctx)
+			if not ns.REMINDER_KINDS[ctx.kind] then
+				return
+			end
+
+			-- Compare before writing anything: the nested RefreshState our own SetText fires,
+			-- and every keystroke in this box, return here.
+			local d = ReadDurationBox(state.durationState)
+			if d == state.suggestedFor then
+				return
+			end
+			state.suggestedFor = d
+
+			-- The user typed something, or an edit prefilled it, and it is not the suggestion
+			-- this field itself last wrote: never touch it.
+			local text = state.editBox:GetText()
+			if text ~= "" and text ~= state.suggestionText then
+				return
+			end
+
+			local newText = ""
+			if type(d) == "number" and d > 0 then
+				newText = FormatDuration(ns:DefaultReminderLead(d))
+			end
+			-- The box holds 6 letters; a longer suggestion is dropped, never truncated.
+			if #newText > 6 then
+				newText = ""
+			end
+
+			state.suggestionText = newText ~= "" and newText or nil
+			if newText ~= text then
+				state.editBox:SetText(newText)
+			end
+		end,
+		read = ReadDurationBox,
+		-- A wrapper, not the helper itself: validate is called as (state, ctx), and ctx must never
+		-- become the message. With no usable Duration, Duration's own validate owns the message
+		-- (and a greyed Duration still reads its prefilled number); Save is disabled either way.
+		validate = function(state)
+			local d = ReadDurationBox(state.durationState)
+			if d == nil then
+				return false
+			end
+			local ok, msg = ValidateDurationBox(state, "Enter a lead time")
+			if not ok then
+				return ok, msg
+			end
+			local lead = ReadDurationBox(state)
+			if type(lead) == "number" and lead > d then
+				return false, "Lead time cannot be longer than Duration"
+			end
+			return true
+		end,
+	},
+	{
 		-- Phase 94 (PROC-02): display-only, an overlay's one line of help under the Spell ID box.
-		-- After duration so the spellPreview, spellID, secrecyBadge, duration order stays intact;
-		-- duration is hidden for an overlay, so this row sits right under the ID box. No entryKey
+		-- After duration and leadTime so the spellPreview, spellID, secrecyBadge, duration order
+		-- stays intact; duration and leadTime are hidden for an overlay, so this row sits right
+		-- under the ID box. No entryKey
 		-- and no editBox, so it is never read or saved and never joins the Tab/Enter ring.
 		id = "overlayNote",
 		tab = "general",
