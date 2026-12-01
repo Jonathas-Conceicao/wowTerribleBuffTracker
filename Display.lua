@@ -324,17 +324,18 @@ end
 ---------------------------------------------------------------------
 -- Shared tooltip handler (Phase 22, D-18/D-19; extended Phase 23, D-01/D-02) —
 -- used by bar + icon OnEnter (opts = nil, unchanged Phase 22 behavior, D-03/D-22)
--- and by CDMTab settings grid (opts populated with showSpellID/showDuration/extraLines).
+-- and by CDMTab tiles and dialogs (opts with showSpellID/showDuration/metaKey/extraLines).
 -- Takes a frame (anchor), a proc table (numeric .spellID field), and optional opts.
--- Uniform: no type-discriminating branches (DISP-01) and no duplicated GameTooltip
--- wiring (DISP-03). Callers pass the proc directly — no legacy meta-info fallback chains.
--- A meta key (ns:IsMetaKey) is routed to ns:ShowMetaTrackerTooltip first; the rest is the user path.
+-- One branch on identity: a meta key (ns:IsMetaKey) is routed to ns:ShowMetaTrackerTooltip first;
+-- the rest is the user path, with no duplicated GameTooltip wiring (DISP-03). Callers pass the
+-- proc directly — no legacy meta-info fallback chains.
 ---------------------------------------------------------------------
 
 -- Fills GameTooltip with an item's own tooltip. SetItemByID is pcall'd: an item the client has
 -- not cached (or does not know) falls back to its name, or "Item", rather than the empty frame
--- SetItemByID can otherwise leave. Shared by the on-screen icons (ns:ShowBuffTooltip below) and
--- the CDM tab's item tiles, which add their own lines after it.
+-- SetItemByID can otherwise leave. Called only from ns:ShowBuffTooltip's user path (a user item
+-- tracker's on-screen icon and the Add/Edit dialog's item preview); meta item tiles and icons go
+-- through ns:ShowMetaTrackerTooltip instead.
 function ns:SetTooltipItem(itemID)
 	local ok = pcall(GameTooltip.SetItemByID, GameTooltip, itemID)
 	if not ok then
