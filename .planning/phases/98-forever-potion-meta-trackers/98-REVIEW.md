@@ -1,7 +1,8 @@
 ---
 phase: 98-forever-potion-meta-trackers
-reviewed: 2026-12-01T02:56:27Z
+reviewed: 2026-12-01T03:05:38Z
 depth: standard
+iteration: 2
 files_reviewed: 4
 files_reviewed_list:
   - Core.lua
@@ -10,139 +11,100 @@ files_reviewed_list:
   - CDMTab.lua
 findings:
   critical: 0
-  warning: 1
-  info: 5
-  total: 6
+  warning: 0
+  info: 2
+  total: 2
 status: issues_found
 ---
 
-# Phase 98: Code Review Report
+# Phase 98: Code Review Report (iteration 2)
 
-**Reviewed:** 2026-12-01T02:56:27Z
+**Reviewed:** 2026-12-01T03:05:38Z
 **Depth:** standard
 **Files Reviewed:** 4
-**Status:** issues_found
+**Status:** issues_found (info only)
 
 ## Summary
 
-Reviewed `git diff a6cfc78..HEAD -- Core.lua Providers.lua Display.lua CDMTab.lua` (commits 8068329,
-01a4d6b, 92d4db4, a71bc4e), plus the code those changes call into: `ns:SeedItemTracker`,
-`ns:RegisterTrackedItemUseSpell`, `MetaItemBagProviderMixin:OnTrigger`, `ns:DispatchEventToProviders`,
-`ns:GetDisplayInfoForKey`, `ns:IsEditableTracker` / `ns:UpdateTrackedBuff`, `ns:GetTrackerCategory`,
-`ns:RebuildCastIndex`'s `cdKeys`, Display's `ApplyCachedIcon` / `ClearIconDesaturation` / timer branch,
-and the PLAYER_ENTERING_WORLD and PLAYER_REGEN_ENABLED handlers.
+Re-reviewed `git diff a6cfc78..HEAD -- Core.lua Providers.lua Display.lua CDMTab.lua`, focusing on
+fix commit 79e0764 (WR-01, IN-02).
 
-These project rules all hold:
+**The WR-01 fix is correct and causes no regression.** `OnTrigger` still uses
+`potionUseSpellToItem[spellID]` as its one-lookup gate. That map is filled only from family items
+(Providers.lua:1793), so `key` is never nil for an itemID that passes the gate. Dropping the leading
+`key and` is safe either way, because `tracked[nil]` is a plain read that returns nil. The decrement
+now compares `potionItemUseSpell[shown] == spellID` (Providers.lua:2404). With last-write-wins on
+the reverse map, drinking the shown plain potion still decrements, even when a Discolored twin
+shares its spell. That was the iteration 1 failure. The re-pick now skips `shown` instead of the
+reverse-mapped item (Providers.lua:2412), which is the right item to skip. One leftover ambiguity
+that the fix cannot remove is noted under IN-01.
 
-- **Client test.** `ns.CLIENT_IS_FOREVER` is the only client test, used once to gate the data block (Providers.lua:1690). It is assigned at Core.lua:928, before Providers.lua loads. Everything else is data-driven: the provider insert, the `keyToProvider` rows, the Suggested loop, `AddSuggestedTracker` admission and the Core level branch.
-- **Secret values.** Every new API read is checked with `issecretvalue` before any `type()` or compare. This covers `GetItemInfo` minLevel, `GetItemSpell`, `GetItemCount`, `GetItemInfoInstant`, `GetItemCooldown`, `UnitLevel`, the level payload and the `success` payload.
-- **Upvalue order.** `PotionMinLevel`, `PotionPlayerLevel`, `PickPotionFamily`, `itemTrackedCounts` and the family tables are declared above every function that reads them. Cross-file callers go through `ns`. `ns.potionFamilyKeySet` and `ns.potionFamilyIcon` are declared in Core.lua before the predicates read them, and Providers.lua fills them at file load.
-- **Allocation.** The render and cast paths allocate nothing. Display adds one table index per slot per tick, and `OnTrigger` adds one hash lookup per cast.
-- **Retail.** Retail is unaffected: every family structure is empty, no provider is registered and `AddSuggestedTracker` refuses the keys.
-- **SavedVariables.** Runtime counts never reach SavedVariables. `entry.itemID` and `entry.iconOverride` stay nil, so `ns:IsBagItemEntry` stays false and the entry is neither editable nor registered in the bag use-spell map. `entry.duration` is written exactly as for bag items.
+**The IN-02 fix is correct.** `PotionMinLevel` now returns nil when `C_Item.GetItemInfo` is missing
+(Providers.lua:1751). The failure mode is safe: the families show grey at 0, and nothing raises on
+the login path before `InitDisplay`.
 
-One warning. The landed-use decrement identifies "the shown rank was drunk" through a one-to-one
-use-spell to item map. Nothing verified that one-to-one property for the six Discolored items added
-after research. The rest are info items: a ranking consequence of including the Discolored ladder,
-one unguarded first-use API sitting on the login path before `InitDisplay`, events registered on
-retail for a Forever-only feature, duplication introduced in this milestone, and an event-order
-dependency in the out-of-combat decrement.
+Re-checked against the project rules:
 
-## Warnings
+- **Client test.** `ns.CLIENT_IS_FOREVER` is still the only client test.
+- **Secret values.** Every new read checks `issecretvalue` before `type()` or any compare.
+- **Upvalue order.** No file-local is called from a function declared above it. Cross-file calls go through `ns`.
+- **Allocation.** The render and cast paths still allocate nothing.
+- **`COMBAT_LOG_EVENT_UNFILTERED`.** Not referenced.
+- **Line endings.** All four files are `i/lf w/crlf attr/text eol=crlf`.
+- **Pooled tiles.** The CDM tab's pooled tiles reset count and grey through the pool resetter (CDMTab.lua:1102-1103) and on every placement, so a recycled tile cannot inherit a stale count.
 
-### WR-01: Decrement identity relies on an unverified one-to-one use-spell to item map
-
-**File:** `Providers.lua:1793`, `Providers.lua:2394-2401`
-**Issue:** `PickPotionFamily` writes `potionUseSpellToItem[useSpellID] = itemID` for every family
-item, and a later write wins. `OnTrigger` then decrements only when
-`potionFamilyBest[key] == potionUseSpellToItem[spellID]`. The research verified that the use-spells
-are distinct only for the original 14 IDs (98-RESEARCH.md:147). The six Discolored Healing Potion
-IDs (4596, 247239-247242, 241650) were added afterwards by orchestrator decision. Their use-spells
-were never checked against the plain ladder, and they are parallel ranks with the same instant-heal
-effect.
-
-If any Discolored item shares a use-spell with its plain twin, the map holds the item listed later,
-which is the Discolored one (Providers.lua:1696). Two failures follow:
-
-- Drinking the shown plain potion never decrements. The count stays one high all fight, and the in-combat re-pick at 0 never fires.
-- Drinking an unshown Discolored potion is attributed to whichever item the map holds.
-
-Nothing errors and nothing logs, so the problem would only show up as a wrong number in Phase 102.
-
-**Fix:** Compare use-spells instead of resolving the spell back to one item. `potionItemUseSpell`
-already exists for this:
-
-```lua
--- OnTrigger: keep the cheap gate (one lookup) but stop trusting the item it returns
-local mappedItemID = potionUseSpellToItem[spellID]
-if mappedItemID == nil then
-	return nil
-end
-local key = potionItemFamilyKey[mappedItemID]
-local best = key and potionFamilyBest[key]
-if key and tracked and tracked[key] and best and potionItemUseSpell[best] == spellID then
-	-- decrement; pass `best` (not mappedItemID) as skipItemID to PickPotionFamily
-end
-```
+There are no new blockers or warnings, and two new info items.
 
 ## Info
 
-### IN-01: Including the Discolored ladder makes the pick prefer the drawback potion at non-tie levels
+### IN-01: A twin potion that shares a use-spell still decrements, and can grey out, the shown rank
 
-**File:** `Providers.lua:1696`, `Providers.lua:1800`
-**Issue:** The comment says the plain potions come first so they win, but that only applies at an
-exact required-level tie. With the researched levels, held Minor Discolored (4596, req 5) beats
-Lesser Healing (858, req 3) at levels 5-11. Major Discolored (241650, req 60) beats Major Healing
-(13446, req 45) at 60. Both times the tile shows a potion with a 75% self-damage drawback while a
-plain potion is in the bags. This follows the locked "highest required level" rule. Research flagged
-it (98-RESEARCH.md:153) and an orchestrator call settled it while the user was away.
-**Fix:** No code change unless the user wants one. Put these two level bands on the Phase 102 checklist explicitly, and confirm with the user that this is the intended pick. If it is not, drop the Discolored IDs, or rank them below their plain twins at any level.
+**File:** `Providers.lua:2403-2412`
+**Issue:** The fix makes the decrement depend only on the spell. If a plain potion and its
+Discolored twin share a use-spell (still unverified, as iteration 1 noted), drinking the *unshown*
+twin decrements the shown rank's count. When that count reaches 0, the re-pick passes
+`skipItemID = shown`, so the tile moves to a lower rank or greys out while the shown item is still
+in the bags. This lasts until the next out-of-combat reconcile. A spellID cannot tell the twins
+apart, so this is the best result available from `UNIT_SPELLCAST_SUCCEEDED` alone. It is also much
+less harmful than the iteration 1 failure, where the count never decremented at all.
+**Fix:** No code change is needed unless the in-game check shows a shared spell. Add "drink the
+unshown twin of the shown rank in combat" to the Phase 102 checklist, next to IN-01 below. If
+the spells do turn out to be shared, re-pick without `skipItemID` when more than one family item
+maps to `spellID`, and let `GetItemCount` decide.
 
-### IN-02: First use of `C_Item.GetItemInfo` is unguarded and now runs before `InitDisplay` at login
+### IN-02: The level hint is sticky through `math.max`, so a lower effective level never wins without a level event
 
-**File:** `Providers.lua:1754`, reached from `Core.lua:2180`
-**Issue:** `PotionMinLevel` is the first caller of `C_Item.GetItemInfo` anywhere in the addon, and
-it calls it bare. `RequestLoadItemDataByID` on the next lines has a capability check and a pcall.
-`ns:ReconcileTrackedItemCounts` now calls `ns:RefreshPotionFamilies` first. The
-PLAYER_ENTERING_WORLD handler calls that before `ns:InitEditModeFrames()` and `ns:InitDisplay()`, so
-any raise in the pick on Forever would stop TBT's display from initialising at all. The API almost
-certainly exists on Forever, so the risk is low, but the cost of an error is the whole addon.
-**Fix:** Capability-guard it as with the sibling call: `local getInfo = C_Item.GetItemInfo; if not getInfo then return nil end`. The call could also go through `pcall`, as `RequestLoadItemDataByID` does.
+**File:** `Providers.lua:1740`, `Providers.lua:1770-1778`, `Providers.lua:1841`
+**Issue:** `potionPlayerLevelHint` is set from every readable level-event payload and never
+cleared. `PotionPlayerLevel` returns `math.max(UnitLevel, hint)`, so once a hint exists,
+`UnitLevel` can only raise the level and never lower it. The hint exists only to bridge the moment
+when `UnitLevel` lags inside `PLAYER_LEVEL_UP`. Any later drop in effective level that does not
+fire `PLAYER_LEVEL_CHANGED` with the new value keeps the old, higher level. In that case the pick
+can show a rank the player cannot drink. This is low impact on Forever today, where nothing is
+known to lower the level, but the hint outlives its purpose.
+**Fix:** Clear the hint once `UnitLevel` has caught up:
 
-### IN-03: Item-load and level events are registered on retail, where the feature does not exist
+```lua
+local hint = potionPlayerLevelHint
+if level and hint then
+	if level >= hint then
+		potionPlayerLevelHint = nil
+		return level
+	end
+	return hint
+end
+return level or hint
+```
 
-**File:** `Core.lua:2023-2026`, `Core.lua:2286-2308`
-**Issue:** `GET_ITEM_INFO_RECEIVED` and `ITEM_DATA_LOAD_RESULT` fire in bursts on any client (loot,
-AH, other addons' item loads). On retail each one walks the whole OnEvent `elseif` chain, then makes
-two `ns:` calls, only to find an empty family table. Behaviour is unchanged, but this is new
-per-event work on retail for a Forever-only feature. The comment says the registration in Core.lua
-is a capability check, but it registers unconditionally.
-**Fix:** Register these four events from Providers.lua's data-driven block (`if POTION_FAMILY_DEFS[1] ~= nil`) through an `ns`-exposed `TryRegisterEvent`/event frame, so retail never receives them.
+## Carried over (deferred, not counted)
 
-### IN-04: Milestone-introduced duplication (cleanup-phase candidates)
-
-**File:** `CDMTab.lua:1263-1281`, `Providers.lua:1871-1889`
-**Issue:**
-- The family Suggested loop re-implements `PlaceSuggestedKeyTile` (CDMTab.lua:1149) line for line, apart from the grey and the count.
-- `ns:SeedPotionFamilyTracker` copies `ns:SeedItemTracker`'s guarded `GetItemCooldown` block, which is now the third copy of that block alongside `ns:RefreshTrackedItemCooldowns`.
-
-**Fix:**
-- Call `PlaceSuggestedKeyTile(section, familyKey, suggestedSlot)` and then override the desaturation and count on the returned item.
-- Factor out a local `ReadItemCooldown(itemID)` that returns `start, duration` only when the result is readable, enabled and positive.
-
-### IN-05: Out-of-combat decrement depends on event order; a spurious 0 triggers a wrong re-pick
-
-**File:** `Providers.lua:2401-2413`
-**Issue:** Out of combat, `BAG_UPDATE_DELAYED` runs `ns:ReconcileTrackedItemCounts`, which re-picks
-from live bag counts. If that lands before the potion's `UNIT_SPELLCAST_SUCCEEDED`, `OnTrigger`
-subtracts the use a second time. This off-by-one already exists for bag items. For a family it is
-worse: when the double count reaches 0, `PickPotionFamily(..., skipItemID)` switches the tile to a
-lower rank, or greys it, while one of the best rank is still in the bags. That state lasts until the
-next bag change or combat end. The order of these two events has not been measured.
-**Fix:** Out of combat the reconcile is authoritative, so decrement only under `InCombatLockdown()`. Otherwise call `ns:RefreshPotionFamilies()`, which reads fresh counts. Failing that, add the event-order check to the Phase 102 list.
+- **IN-01 (iter 1):** Discolored potion shown over the plain one at levels 5-11 and 60. Deferred to Phase 102 / Release Review.
+- **IN-03 (iter 1):** Item-load and level events registered on retail. Deferred to Phase 101 cleanup.
+- **IN-04 (iter 1):** Duplicated Suggested tile loop and guarded cooldown read. Deferred to Phase 101 cleanup.
+- **IN-05 (iter 1):** Out-of-combat double decrement when `BAG_UPDATE_DELAYED` precedes the cast event. Deferred to Phase 102 in-game checks.
 
 ---
 
-_Reviewed: 2026-12-01T02:56:27Z_
+_Reviewed: 2026-12-01T03:05:38Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
