@@ -318,8 +318,8 @@ local function CreateIconFrame(parent)
 	highlight:SetBlendMode("ADD")
 
 	-- The meta-tracker banner marks meta tracker tiles only. It is hidden at creation and set per
-	-- assignment by ApplyTileBanner. The 56x56 source is padded to 64x64 by scripts/png2blp.js, so the crop puts the art's own
-	-- canvas exactly over the icon.
+	-- assignment by ApplyTileBanner. The 56x56 source is padded to 64x64 by scripts/png2blp.js,
+	-- so the crop puts the art's own canvas exactly over the icon.
 	local banner = f:CreateTexture(nil, "OVERLAY")
 	banner:SetAllPoints(f)
 	banner:SetTexture(TAB_ICON_DIR .. "tbt_icon_banner")

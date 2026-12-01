@@ -8,8 +8,9 @@
 //   R1  Core.lua: ns.META_KINDS holds exactly the ns.KIND values that start with "meta", and
 //       function ns:IsMetaKey( is defined after it.
 //   R2  CDMTab.lua: every itemPool:Acquire() is followed by item.spellID = ... and then
-//       ApplyTileBanner(item), both before the next Acquire(); ApplyTileBanner is defined after CreateIconFrame and before its first call, and
-//       its body asks ns:IsMetaKey( and sets the banner with Banner:SetShown(.
+//       ApplyTileBanner(item), both before the next Acquire(); ApplyTileBanner is defined after
+//       CreateIconFrame and before its first call, and its body asks ns:IsMetaKey( and sets the
+//       banner with Banner:SetShown(.
 //   R3  CDMTab.lua: no Banner:Show(, exactly one Banner:SetShown(, banner:Hide() in CreateIconFrame
 //       and frame.Banner:Hide() in the pool reset.
 //   R4  The banner texture is drawn nowhere else: no tbt_icon_banner and no .Banner outside CDMTab.
