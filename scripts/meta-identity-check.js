@@ -7,8 +7,8 @@
 // Rules (on comment-stripped text unless noted):
 //   R1  Core.lua: ns.META_KINDS holds exactly the ns.KIND values that start with "meta", and
 //       function ns:IsMetaKey( is defined after it.
-//   R2  CDMTab.lua: every itemPool:Acquire() is followed by ApplyTileBanner(item) before the next
-//       Acquire(); ApplyTileBanner is defined after CreateIconFrame and before its first call, and
+//   R2  CDMTab.lua: every itemPool:Acquire() is followed by item.spellID = ... and then
+//       ApplyTileBanner(item), both before the next Acquire(); ApplyTileBanner is defined after CreateIconFrame and before its first call, and
 //       its body asks ns:IsMetaKey( and sets the banner with Banner:SetShown(.
 //   R3  CDMTab.lua: no Banner:Show(, exactly one Banner:SetShown(, banner:Hide() in CreateIconFrame
 //       and frame.Banner:Hide() in the pool reset.
@@ -69,11 +69,12 @@ function tableBody(src, marker) {
   return null;
 }
 
-// The body of `function name(...)` / `local function name(...)` up to the next line that is exactly `end`.
+// The body of a top-level `function name(...)` / `local function name(...)` up to the next line that
+// is exactly `end` at column 0 (an indented `end` closes a nested block, not the function).
 function funcBody(src, header) {
   const at = src.indexOf(header);
   if (at < 0) return null;
-  const m = /\n[ \t]*end[ \t]*(\n|$)/.exec(src.slice(at));
+  const m = /\nend[ \t]*(\n|$)/.exec(src.slice(at));
   return m ? src.slice(at, at + m.index) : src.slice(at);
 }
 
@@ -124,7 +125,13 @@ function check(files) {
   acquires.forEach((at, i) => {
     const next = i + 1 < acquires.length ? acquires[i + 1] : cdm.length;
     const span = cdm.slice(at, Math.min(next, at + 2500));
-    if (span.indexOf('ApplyTileBanner(item)') < 0) problems.push(`R2: Acquire() #${i + 1} has no ApplyTileBanner(item) before the next Acquire()`);
+    const bannerAt = span.indexOf('ApplyTileBanner(item)');
+    if (bannerAt < 0) problems.push(`R2: Acquire() #${i + 1} has no ApplyTileBanner(item) before the next Acquire()`);
+    else {
+      // The pool reset clears spellID, so a banner applied before the assignment always hides.
+      const assignAt = span.search(/item\.spellID\s*=(?!=)/);
+      if (assignAt < 0 || assignAt > bannerAt) problems.push(`R2: Acquire() #${i + 1} calls ApplyTileBanner(item) before item.spellID is assigned`);
+    }
   });
   const defHeader = 'local function ApplyTileBanner(';
   const defAt = cdm.indexOf(defHeader);
@@ -215,8 +222,10 @@ function good() {
     'end',
     'local function Build()',
     '\tlocal item = itemPool:Acquire()',
+    '\titem.spellID = key',
     '\tApplyTileBanner(item)',
     '\tlocal item = itemPool:Acquire()',
+    '\titem.spellID = other',
     '\tApplyTileBanner(item)',
     'end',
     'local function Reset(frame)',
@@ -257,6 +266,8 @@ function selftest() {
     ['good fixture', good(), 0],
     ['CRLF fixture', mutate((f) => { for (const k of ['core', 'cdm', 'display']) f[k] = f[k].replace(/\n/g, '\r\n'); }), 0],
     ['second Acquire without a banner', mutate(sub('cdm', '\tApplyTileBanner(item)\n\tlocal item = itemPool:Acquire()', '\tlocal item = itemPool:Acquire()')), 1],
+    ['banner applied before spellID is assigned', mutate(sub('cdm', '\titem.spellID = other\n\tApplyTileBanner(item)', '\tApplyTileBanner(item)\n\titem.spellID = other')), 1],
+    ['indented end before banner:Hide in CreateIconFrame', mutate(sub('cdm', '\tbanner:Hide()', '\tif x then\n\t\ty()\n\tend\n\tbanner:Hide()')), 0],
     ['Banner:Show call', mutate((f) => { f.cdm += 'item.Banner:Show()\n'; }), 1],
     ['second Banner:SetShown', mutate((f) => { f.cdm += 'item.Banner:SetShown(true)\n'; }), 1],
     ['META_KINDS holds a user kind', mutate(sub('core', '\t[ns.KIND.META_OVERLAY] = true,', '\t[ns.KIND.META_OVERLAY] = true,\n\t[ns.KIND.USER_BUFF] = true,')), 1],
