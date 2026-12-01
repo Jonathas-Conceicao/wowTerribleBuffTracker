@@ -476,7 +476,7 @@ ns.activeTimers = {}
 -- fires roughly once per GCD in combat, while the tracker set only changes on a user edit.
 -- Folding both into one counter would force Display.lua to pay the expensive rebuild at the
 -- cheap counter's rate.
--- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Eight canonical kinds, one table that mints and
+-- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Nine canonical kinds, one table that mints and
 -- parses every saved key -- no other file may write a key literal or a "^prefix:" pattern.
 --
 --   userBuff     -- a user-made buff tracker
@@ -490,9 +490,14 @@ ns.activeTimers = {}
 --                   item; nil = trinket/pot), never by the key shape -- all three share metaItem.
 --   userItem     -- reserved for a future custom item tracker; no producer yet.
 --   userOverlay  -- a user-made proc overlay (Phase 94), minted only from typed input in the
---                   Overlays tab (typed input is always a USER kind; a meta overlay kind is
---                   Phase 96's). Saved in ns.db.overlays, never in ns.db.trackedBuffs, so no
---                   buff, cooldown or reminder code path ever sees one.
+--                   Overlays tab (typed input is always a USER kind; the built-in counterpart is
+--                   metaOverlay, below). Saved in ns.db.overlays, never in ns.db.trackedBuffs, so
+--                   no buff, cooldown or reminder code path ever sees one.
+--   metaOverlay  -- a built-in Forever class proc overlay (Phase 96, PROC-08) from ProcOverlays.lua's
+--                   ProcRow table, minted only by the Overlays tab's Suggested section
+--                   (ns:AddSuggestedOverlay). Saved in ns.db.overlays like userOverlay, with the
+--                   same record shape; its art, position, scale and colour default to its ProcRow
+--                   at read time and are never stamped onto the record.
 --
 -- Every saved key has the shape "<kind>:<id>" -- ns:TrackerKey(kind, id) mints them, and the only
 -- other concatenations are Providers.lua's few sites that prepend the precomputed
@@ -508,6 +513,7 @@ ns.KIND = {
 	META_ITEM = "metaItem",
 	USER_ITEM = "userItem",
 	USER_OVERLAY = "userOverlay",
+	META_OVERLAY = "metaOverlay",
 }
 
 ns.KEY_SEPARATOR = ":"
@@ -565,19 +571,31 @@ function ns:KeyNumericID(key, kind)
 end
 
 -- Phase 94 (PROC-02/PROC-06): the Overlays tab's one active section. The tab's category string is
--- also "overlays". USER_OVERLAY is deliberately absent from ns:SpellKeySpellID, ns.REMINDER_KINDS
--- and ns.BUFF_LIKE_KINDS: an overlay is not a tracker, and nothing that classifies trackedBuffs
--- entries may ever match one.
+-- also "overlays". Both overlay kinds (USER_OVERLAY and META_OVERLAY) are deliberately absent from
+-- ns:SpellKeySpellID, ns.REMINDER_KINDS and ns.BUFF_LIKE_KINDS: an overlay is not a tracker, and
+-- nothing that classifies trackedBuffs entries may ever match one.
 ns.OVERLAY_SECTION_KEY = "overlays"
 
--- True for a userOverlay:<id> key, false for every other key and for anything malformed.
-function ns:IsOverlayKey(key)
-	return ns:KeyKind(key) == ns.KIND.USER_OVERLAY
+-- True for either overlay kind (userOverlay, metaOverlay), false for every other kind and nil.
+function ns:IsOverlayKind(kind)
+	return kind == ns.KIND.USER_OVERLAY or kind == ns.KIND.META_OVERLAY
 end
 
--- The numeric spell ID a userOverlay key names, or nil.
+-- True for a userOverlay:<id> or metaOverlay:<id> key, false for every other key and for anything
+-- malformed. Every overlay path (tiles, drag, menu, tooltip, edit) routes through this, so a meta
+-- overlay behaves as a custom overlay everywhere it is not told apart on purpose.
+function ns:IsOverlayKey(key)
+	return ns:IsOverlayKind(ns:KeyKind(key))
+end
+
+-- True only for a metaOverlay:<id> key (a Forever class proc placed from Suggested, Phase 96).
+function ns:IsMetaOverlayKey(key)
+	return ns:KeyKind(key) == ns.KIND.META_OVERLAY
+end
+
+-- The numeric spell ID an overlay key (either kind) names, or nil.
 function ns:OverlayKeySpellID(key)
-	return ns:KeyNumericID(key, ns.KIND.USER_OVERLAY)
+	return ns:KeyNumericID(key, ns.KIND.USER_OVERLAY) or ns:KeyNumericID(key, ns.KIND.META_OVERLAY)
 end
 
 -- The numeric item ID a metaItem key names, or nil for anything else -- including the two
@@ -2011,7 +2029,9 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		-- default here, with no schemaVersion bump (the rule Phase 35.1/CONT-04 used). Record shape:
 		-- [key] = { spellID = <number the user typed>, section = "overlays"|"hidden", layoutOrder = <n> }.
 		-- position and scale are stored-as-nil defaults resolved at read time (ProcOverlays.lua), so
-		-- a record the user made is never rewritten to stamp a default.
+		-- a record the user made is never rewritten to stamp a default. Records are keyed
+		-- userOverlay:<id> (typed) or metaOverlay:<id> (Phase 96, placed from Suggested), same shape,
+		-- no schemaVersion bump.
 		if not ns.db.overlays then
 			ns.db.overlays = {}
 		end
