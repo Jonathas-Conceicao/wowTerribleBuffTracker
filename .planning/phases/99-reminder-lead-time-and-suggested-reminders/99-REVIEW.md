@@ -2,15 +2,17 @@
 phase: 99-reminder-lead-time-and-suggested-reminders
 reviewed: 2026-12-01T03:36:08Z
 depth: standard
+iteration: 2
+iteration_2_reviewed: 2026-12-01T12:00:00Z
 files_reviewed: 2
 files_reviewed_list:
   - BuffEngine.lua
   - CDMTab.lua
 findings:
   critical: 0
-  warning: 2
-  info: 6
-  total: 8
+  warning: 1
+  info: 1
+  total: 2
 status: issues_found
 ---
 
@@ -174,5 +176,100 @@ followed by a full-width line. Cosmetic.
 ---
 
 _Reviewed: 2026-12-01T03:36:08Z_
+_Reviewer: Claude (gsd-code-reviewer)_
+_Depth: standard_
+
+## Iteration 2
+
+**Reviewed:** 2026-12-01
+**Scope:** `git diff d3b8b83..HEAD -- '*.lua'` (fix commits 8cb6b99 WR-01, 1c8b0e6 WR-02, 2180e82 IN-03)
+in BuffEngine.lua and CDMTab.lua, plus the surrounding code: `FormatDuration`, `ParseDuration`,
+`ResetDurationBox` / `PrefillDurationBox` / `ReadDurationBox` / `ValidateDurationBox`, the `leadTime`
+field's `reset` / `prefill` / `update` / `validate`, the three dialog open paths, `ns:ReminderInLead`,
+`ns:ReminderGate`, `ns:UpdateMetaReminderLead` and `ns:ReadableAuraExpiry`.
+**Status:** issues_found (0 critical, 1 warning, 1 info)
+
+Checks run:
+- `node scripts/migrate-dryrun.js --selftest`: PASS (16 cases)
+- `node scripts/aura-read-gate.js`: PASS (1 read in 1 allowlisted reader)
+- `~/.cargo/bin/stylua --check .`: clean (exit 0)
+
+Clean on the points the brief asked to check:
+- **Nil upvalues:** the fixes add no file-local. `FormatDuration` (CDMTab.lua:1513), `ReadDurationBox`
+  (CDMTab.lua:2265) and `ValidateDurationBox` (CDMTab.lua:2273) are all declared above `TRACKER_FIELDS`;
+  `REMINDER_LEAD_FRACTION` / `REMINDER_LEAD_MIN` (BuffEngine.lua:1887-1888) are declared above
+  `ns:DefaultReminderLead`, their only user.
+- **Secret values:** the new `lead > duration` compare in `ns:DefaultReminderLead` runs on the same
+  `timer.duration` that `ns:ReminderInLead` already compares (`duration <= 0`) before calling it. That
+  value is either typed or the aura's real duration, which only reaches a timer through
+  `ns:ReadableAuraExpiry` (BuffEngine.lua:1963), where `issecretvalue` gates it. The dialog-side compares
+  read saved or typed numbers only. No new exposure.
+- **Never-edited reminders:** for any duration of 1s or more, `max(0.1 * d, 1) <= d`, so the new cap
+  never fires and the gate is unchanged. Below 1s the lead goes from 1 to `d`, and since a running timer's
+  remaining time never exceeds its duration, both mean "always in the window". `leadTime` stays nil on
+  read paths.
+- **Max letters on reuse:** every open path (`OpenForAdd` CDMTab.lua:4060-4062, overlay edit 4093-4095,
+  tracker edit 4125-4129) calls `def.reset` on every field, hidden ones included, and `leadTime.reset`
+  calls `ResetDurationBox`, which restores `SetMaxLetters(6)`. For a non-reminder kind `leadTime.update`
+  returns before the raise. The raise sits after the "user typed or prefilled" early return, so it never
+  changes the limit under a value the user owns.
+
+### WR-03: A sub-second Duration whose default lead rounds up is still refused (WR-02 fix incomplete)
+
+**File:** `BuffEngine.lua:1897-1902`; `CDMTab.lua:3126-3138`, `CDMTab.lua:3153`; `CDMTab.lua:1524-1527` (`FormatDuration`)
+**Issue:** WR-02 caps the default lead at `d`, but the box shows `FormatDuration(d)`, which rounds to 4
+decimals, and `leadTime.validate` then re-parses that text (`ReadDurationBox` has no `originalText` for a
+suggestion, so it calls `ParseDuration`). When the rounding goes up by more than the `1e-6` tolerance, the
+dialog refuses its own default, which is the symptom WR-02 was meant to remove. The new code comment ("so
+the dialog never refuses its own default for a sub-second Duration") is therefore not true. Traced:
+- Duration `.99999` (6 letters, accepted by the box): default `0.99999` -> `"%.4f"` gives `1.0000` -> shown
+  as `1` -> read back as `1 > 0.99999 + 1e-6` -> "Lead time cannot be longer than Duration", Save disabled.
+- Duration `.00001`: default `0.00001` -> shown as `0` -> `ParseDuration("0")` is nil -> `DURATION_HINT`.
+- A saved sub-second user reminder Duration with more than 4 decimals goes the same way on Edit
+  (`PrefillDurationBox` hands `ReadDurationBox` the exact saved value for Duration, but the lead text is
+  still rounded).
+
+Only typed sub-second Durations with 5+ significant decimals reach this, so it is narrow, but it is the
+exact path the fix targeted.
+**Fix:** have the suggestion read back as the number it was computed from, using the mechanism
+`ReadDurationBox` already has for prefilled values. In `leadTime.update`:
+```lua
+local lead
+local newText = ""
+if type(d) == "number" and d > 0 then
+	lead = ns:DefaultReminderLead(d)
+	newText = FormatDuration(lead)
+end
+state.editBox:SetMaxLetters(math.max(6, #newText))
+state.suggestionText = newText ~= "" and newText or nil
+-- Read back the exact default while the box still shows it, so a rounded display ("1" for
+-- 0.99999) is never compared or saved in place of the value it stands for.
+state.originalText = state.suggestionText
+state.originalValue = state.suggestionText and lead or nil
+if newText ~= text then
+	state.editBox:SetText(newText)
+end
+```
+`leadTime.validate` must then skip `ValidateDurationBox`'s text parse when the text equals
+`state.originalText` (or validate via `ReadDurationBox` instead), so the `"0"` case is accepted too.
+Alternatively, refuse Durations under 0.0001s at the Duration field and widen the tolerance to `5e-5`
+(half of `%.4f`'s last digit) in both compares.
+
+### IN-07: Stale comments and a duplicated tolerance after the fixes
+
+**File:** `BuffEngine.lua:1876` ("never less than REMINDER_LEAD_MIN seconds"), `BuffEngine.lua:1421-1422`
+("the bound is > rather than >="), `CDMTab.lua:3073` ("10% of Duration, at least 1s");
+`BuffEngine.lua:1450` and `CDMTab.lua:3153` (`1e-6`)
+**Issue:** The three comments describe the pre-fix rules: the default is now also capped at the duration,
+and the bound is now `> d + 1e-6`. The `1e-6` tolerance is a bare literal repeated in two files, so the
+dialog and the engine can drift apart if one is changed (the dialog would then accept a lead the engine
+refuses, or the reverse).
+**Fix:** update the three comments, and put the tolerance on `ns` once (e.g. `ns.REMINDER_LEAD_EPSILON =
+1e-6` in BuffEngine.lua, read at call time in CDMTab.lua to stay clear of the upvalue-order trap) or
+expose one `ns:LeadExceedsDuration(lead, d)` predicate used by both.
+
+---
+
+_Iteration 2 reviewed: 2026-12-01_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
