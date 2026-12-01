@@ -86,8 +86,42 @@ should decide it during the Phase 102 testing pass.
 - All five `<automated>` gates in 99-01/02/03-PLAN.md still pass
 - Deployed via `scripts/install.bat` (v0.5.8-111-g2180e82-dev) to every client folder, no errors
 
+## Iteration 2 fixes
+
+**Source review:** 99-REVIEW.md, "## Iteration 2" section
+**In scope:** WR-03, IN-07. **Fixed:** 2. **Skipped:** 0.
+
+### WR-03: A sub-second Duration whose default lead rounds up is still refused
+
+**Files modified:** `BuffEngine.lua`, `CDMTab.lua`
+**Commit:** ad1b070
+**Status:** fixed: requires human verification (validation logic)
+**Applied fix:** the reviewer's simpler alternative. `ns.REMINDER_LEAD_EPSILON = 5e-5` (half of
+FormatDuration's last `%.4f` digit) is defined once in BuffEngine.lua and used by both
+`ns:UpdateMetaReminderLead` and the dialog's `leadTime.validate` (read through `ns` at call time,
+clear of the upvalue-order trap), replacing the two bare `1e-6` literals. `.99999` now shows `1` and
+reads back within bounds. A reminder Duration under 0.0001s (whose default would show as `0`) is
+refused in `leadTime.validate` with "Duration must be at least 0.0001s for a reminder"; other kinds'
+Duration validation is unchanged. A brute-force check of 2M random durations in [0.0001, 1.0001)
+plus every 5th-decimal midpoint found no `%.4f` round-up beyond 5e-5.
+
+### IN-07: Stale comments and a duplicated tolerance after the fixes
+
+**Files modified:** `BuffEngine.lua`, `CDMTab.lua`
+**Commit:** dddfbbd
+**Applied fix:** the three comments now describe the duration cap and the shared tolerance
+(`ns:UpdateMetaReminderLead` header, the `ns:ReminderGate` header, the leadTime field comment). The
+duplicated tolerance was removed by WR-03.
+
+### Iteration 2 verification
+
+- `stylua .` clean; `git ls-files --eol BuffEngine.lua CDMTab.lua` reads `i/lf w/crlf` for both
+- `node scripts/migrate-dryrun.js --selftest` PASS (16 cases); `reminders-doc-check.js` PASS; `aura-read-gate.js` PASS
+- All five `<automated>` gates in 99-01/02/03-PLAN.md pass
+- Deployed via `scripts/install.bat` (v0.5.8-115-gdddfbbd-dev) to every client folder, no errors
+
 ---
 
 _Fixed: 2026-12-01_
 _Fixer: Claude (gsd-code-fixer)_
-_Iteration: 1_
+_Iteration: 2_
