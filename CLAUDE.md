@@ -23,19 +23,19 @@ WoW Midnight addon (version 12.0 and up) for tracking buff/cooldown timers manua
 - `Config.lua` — TBT's own settings panel under Options > AddOns (`/tbt`), shown standalone where the Settings API is missing
 - `Display.lua` — visual timer bars and buff icons
 - `ReminderClick.lua` — click-to-cast overlays for reminder icons: pooled SecureActionButtonTemplate buttons anchored to UIParent, placed and updated out of combat only
-- `ProcOverlays.lua` — proc overlays (Overlays tab): the userOverlay data API, Blizzard SpellActivationOverlayFrame geometry, and a TBT-owned frame at screen centre that draws each overlay with Blizzard's SpellActivationOverlayTemplate animation and sound while the CDM holds its aura (CDM item-frame field reads only, no mixin call, no field write, no parenting)
+- `ProcOverlays.lua` — proc overlays (Overlays tab): the userOverlay and metaOverlay data API, the Forever class proc rows (`ProcRow`, Forever only) whose art, position, scale and colour are a meta overlay's defaults resolved at read time (never stamped), Suggested placement (`ns:ProcSuggestionKeys`, `ns:AddSuggestedOverlay`), Blizzard SpellActivationOverlayFrame geometry, and a TBT-owned frame at screen centre that draws each overlay with Blizzard's SpellActivationOverlayTemplate animation and sound while the CDM holds its aura (CDM item-frame field reads only, no mixin call, no field write, no parenting)
 - `CDMTab.xml` — TBT tab button XML definition for CDM settings
 - `CDMTab.lua` — CDM tab integration, sections UI, drag-and-drop, add/delete dialogs
 - `TerribleBuffTracker.toc` — the one TOC for every flavour; its load list is the shipped file set
-- `Media/Textures/` — the shipped BLP tab icons, a faction-themed `_ally`/`_horde` pair each, deployed by install.ps1 and packaged
+- `Media/Textures/` — the shipped BLP tab icons, a faction-themed `_ally`/`_horde` pair each, deployed by install.ps1 and packaged; also the 12 `overlay_*.blp` proc overlay textures, Blizzard's retail BLPs as redistributed by SpellActivationOverlay (MIT), shipped as-is with no PNG source
 - `Media/Source/` — the PNG sources for those textures, never shipped (ignored by `.pkgmeta`)
 - `scripts/install.bat` — thin wrapper that forwards to install.ps1; `./scripts/install.bat` stays the documented entry point
 - `scripts/install.ps1` — derives the file set from the TOC, deploys it to every WoW client folder present on the machine, substitutes a dev version in the deployed TOC only, and prunes files the repo no longer has
 - `scripts/release.bat` — tags and pushes a release (GitHub Actions handles packaging)
 - `scripts/aura-read-gate.js` — static proof that every aura API reference sits inside an allowlisted reader (DTRK-06); `--selftest` runs its fixtures
 - `scripts/migrate-dryrun.js` — dry-runs the ADDON_LOADED defaults and schema migrations against a real SavedVariables file; `--selftest` runs its fixtures
-- `scripts/overlay-art-check.js` — proves ProcOverlays.lua's ns.OVERLAY_ART file rows and the shipped Media/Textures/overlay_* files match one-to-one; `--selftest` runs its fixtures
-- `scripts/png2blp.js` — converts the `Media/Source` PNGs into the uncompressed BLPs in `Media/Textures`; regenerating must leave `git status --short Media/` empty
+- `scripts/overlay-art-check.js` — proves ProcOverlays.lua's ns.OVERLAY_ART file rows and the shipped Media/Textures/overlay_* files match one-to-one, that every proc row names a shipped art file, every source-less SAO file is used by a proc row, and png2blp's `SOURCELESS_BLPS` list equals the shipped SAO set; `--selftest` runs its fixtures
+- `scripts/png2blp.js` — converts the `Media/Source` PNGs into the uncompressed BLPs in `Media/Textures`; BLPs listed in its `SOURCELESS_BLPS` have no PNG and are neither warned about nor overwritten; regenerating must leave `git status --short Media/` empty
 - `scripts/reminders-doc-check.js` — proves docs/REMINDERS.md and the reminder table in Providers.lua list the same IDs per client (DOC-07); `--selftest` runs its fixtures
 - `docs/REMINDERS.md` — human-review list of every built-in reminder: one table for Forever and one for retail, sorted by class, with Wowhead links; never shipped (ignored by `.pkgmeta`). Candidates left out and in-game verification status are tracked internally in `.planning/research/REMINDERS-NOT-INCLUDED.md`
 - `tools/TBTProbe/` — throwaway API probe harness, never shipped (ignored by `.pkgmeta`)

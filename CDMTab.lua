@@ -2088,7 +2088,11 @@ end
 -- ns.KIND.USER_CD | ns.KIND.USER_REMINDER | ns.KIND.META_ITEM (a bag item, buff-only edit,
 -- Phase 76) | ns.KIND.USER_OVERLAY (add only, Phase 94: the Spell ID box, its preview and the
 -- overlayNote; every other field is hidden through NotOverlayField or its own visible() hook,
--- and the Advanced side tab is hidden), editingKey = key | nil }. The saved entry is not kept
+-- and the Advanced side tab is hidden; Phase 95 adds edit with the appearance fields) |
+-- ns.KIND.META_OVERLAY (edit only, Phase 96: a placed Forever proc), editingKey = key | nil }.
+-- Both overlay kinds share every overlay field rule through ns:IsOverlayKind; the appearance
+-- fields pass editingKey to the accessors so a metaOverlay shows its proc row's defaults.
+-- The saved entry is not kept
 -- on ctx: prefill receives it as an argument, and nothing else needs it.
 --
 -- Layout (the walker owns vertical placement): Layout() starts its cursor at -38, under the title
@@ -2252,7 +2256,7 @@ end
 -- CDM has the aura up, so it has no duration, load, ranks, aura ID or cast rule. Always true for
 -- every other kind, so their dialogs are unchanged. Hidden means not read, so nothing is written.
 local function NotOverlayField(_, ctx)
-	return ctx.kind ~= ns.KIND.USER_OVERLAY
+	return not ns:IsOverlayKind(ctx.kind)
 end
 
 -- Phase 95 (PROC-04): the visible() hook of the five overlay appearance fields. An overlay is
@@ -2260,7 +2264,7 @@ end
 -- through Edit, so these fields exist only for an overlay in edit mode. Every other kind's dialog
 -- and an overlay add are unchanged. Declared above TRACKER_FIELDS (hazard paragraph above).
 local function OverlayEditField(_, ctx)
-	return ctx.kind == ns.KIND.USER_OVERLAY and ctx.mode == "edit"
+	return ns:IsOverlayKind(ctx.kind) and ctx.mode == "edit"
 end
 
 -- The enabled() hook of the Spell ID box: greyed for a bag item (NotItemField's rule) and for an
@@ -2271,7 +2275,7 @@ local function NotItemOrOverlayEditField(_, ctx)
 	if ctx.kind == ns.KIND.META_ITEM then
 		return false
 	end
-	return not (ctx.kind == ns.KIND.USER_OVERLAY and ctx.mode == "edit")
+	return not (ns:IsOverlayKind(ctx.kind) and ctx.mode == "edit")
 end
 
 local function ValidOverlayColor(c)
@@ -2289,23 +2293,11 @@ local function CopyOverlayColor(c)
 	return { r = c.r, g = c.g, b = c.b }
 end
 
--- The art row's default colour, white when it has none; the swatch shows it while the colour is unset.
-local function OverlayArtDefaultColor(artID)
-	for _, row in ipairs(ns.OVERLAY_ART) do
-		if row.id == artID then
-			local d = row.defaultColor
-			if d then
-				return d.r, d.g, d.b
-			end
-		end
-	end
-	return 1, 1, 1
-end
-
 -- One radio-dropdown appearance field. The state keeps original (the saved raw value), value (what
 -- the control shows) and touched (the user changed it): read returns the saved value untouched, so
--- nothing the user did not touch is ever rewritten. displayOf(entry) is the shown value for a saved
--- entry (accessor-resolved default); storedOf maps a shown value to what is saved (nil clears).
+-- nothing the user did not touch is ever rewritten. displayOf(entry, key) is the shown value for a
+-- saved entry (accessor-resolved default; key lets a metaOverlay show its proc row's default, Phase
+-- 96); storedOf maps a shown value to what is saved (nil clears).
 local function MakeOverlayChoiceField(id, entryKey, labelText, choices, displayOf, storedOf, noteText)
 	return {
 		id = id,
@@ -2351,9 +2343,9 @@ local function MakeOverlayChoiceField(id, entryKey, labelText, choices, displayO
 			state.touched = false
 			state.dropdown:GenerateMenu()
 		end,
-		prefill = function(state, entry)
+		prefill = function(state, entry, ctx)
 			state.original = entry[entryKey]
-			state.value = displayOf(entry)
+			state.value = displayOf(entry, ctx and ctx.editingKey)
 			state.touched = false
 			state.dropdown:GenerateMenu()
 		end,
@@ -2423,7 +2415,8 @@ local function MakeOverlayColorField()
 				if v then
 					return v.r, v.g, v.b
 				end
-				return OverlayArtDefaultColor(state.artState and state.artState.value)
+				-- Unset: the proc row's colour for a metaOverlay, else the shown art's default.
+				return ns:OverlayDefaultColor(state.editingKey, state.artState and state.artState.value)
 			end
 			local function DrawSwatch()
 				local r, g, b = ShownRGB()
@@ -2523,10 +2516,13 @@ local function MakeOverlayColorField()
 			state.original = nil
 			state.value = nil
 			state.touched = false
+			state.editingKey = nil
 			state.DrawSwatch()
 		end,
-		prefill = function(state, entry)
+		prefill = function(state, entry, ctx)
 			state.ClosePicker()
+			-- The key picks a metaOverlay's proc row colour while the colour is unset (Phase 96).
+			state.editingKey = ctx and ctx.editingKey
 			-- Copied field by field, never aliased: editing the dialog cannot mutate the saved entry.
 			local saved = entry.color
 			if ValidOverlayColor(saved) then
@@ -2627,9 +2623,9 @@ local function MakeOverlayScaleField()
 			state.touched = false
 			InitSlider(state, state.value)
 		end,
-		prefill = function(state, entry)
+		prefill = function(state, entry, ctx)
 			state.original = entry.scale
-			state.value = ns:OverlayScale(entry)
+			state.value = ns:OverlayScale(entry, ctx and ctx.editingKey)
 			state.touched = false
 			InitSlider(state, state.value)
 		end,
@@ -2841,7 +2837,7 @@ local TRACKER_FIELDS = {
 			-- Phase 94: an overlay lives in ns.db.overlays, its own namespace, so it never
 			-- conflicts with a tracker (ns:FindTrackerConflict would test the cooldown slot for
 			-- this kind). The key is minted by ns:TrackerKey; ns:AddOverlay checks it again.
-			if ctx.kind == ns.KIND.USER_OVERLAY then
+			if ns:IsOverlayKind(ctx.kind) then
 				local overlays = ns.db and ns.db.overlays
 				if overlays and overlays[ns:TrackerKey(ns.KIND.USER_OVERLAY, spellID)] then
 					return false, "Already an overlay for this spell"
@@ -2903,7 +2899,7 @@ local TRACKER_FIELDS = {
 		-- (Phase 94), since the Cooldown Manager reads the aura, not TBT, so its secrecy does not
 		-- apply. A client without the secrecy API yields a nil level, so the badge simply never shows.
 		visible = function(state, ctx)
-			if ctx.kind == ns.KIND.USER_OVERLAY then
+			if ns:IsOverlayKind(ctx.kind) then
 				return false
 			end
 			return ns:SecrecyWarns(state.level)
@@ -3011,7 +3007,7 @@ local TRACKER_FIELDS = {
 		id = "overlayNote",
 		tab = "general",
 		visible = function(_, ctx)
-			return ctx.kind == ns.KIND.USER_OVERLAY
+			return ns:IsOverlayKind(ctx.kind)
 		end,
 		build = function(row, y)
 			local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3033,13 +3029,13 @@ local TRACKER_FIELDS = {
 		end,
 	},
 	-- Phase 95 (PROC-04/05): the overlay appearance fields, visible for an overlay in edit mode only.
-	MakeOverlayChoiceField("overlayArt", "art", "Art:", OVERLAY_ART_CHOICES, function(entry)
-		return ns:OverlayArt(entry).id
+	MakeOverlayChoiceField("overlayArt", "art", "Art:", OVERLAY_ART_CHOICES, function(entry, key)
+		return ns:OverlayArt(entry, key).id
 	end, OverlayIdentity),
 	MakeOverlayColorField(),
 	MakeOverlayScaleField(),
-	MakeOverlayChoiceField("overlayPosition", "position", "Position:", OVERLAY_POSITION_CHOICES, function(entry)
-		return ns:OverlayPosition(entry)
+	MakeOverlayChoiceField("overlayPosition", "position", "Position:", OVERLAY_POSITION_CHOICES, function(entry, key)
+		return ns:OverlayPosition(entry, key)
 	end, OverlayIdentity),
 	MakeOverlayChoiceField(
 		"overlayIndicator",
@@ -3165,7 +3161,7 @@ local TRACKER_FIELDS = {
 		tooLarge = "Aura ID is too large",
 		secrecy = true,
 		visible = function(_, ctx)
-			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM and ctx.kind ~= ns.KIND.USER_OVERLAY
+			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM and not ns:IsOverlayKind(ctx.kind)
 		end,
 	}),
 	{
@@ -3234,9 +3230,7 @@ local TRACKER_FIELDS = {
 		-- Phase 76: hidden for a bag item, which has no cast rule (ns:ApplyEndOnCast is
 		-- USER_CD-only); hidden means not read, so nothing is written.
 		visible = function(state, ctx)
-			return not ns.REMINDER_KINDS[ctx.kind]
-				and ctx.kind ~= ns.KIND.META_ITEM
-				and ctx.kind ~= ns.KIND.USER_OVERLAY
+			return not ns.REMINDER_KINDS[ctx.kind] and ctx.kind ~= ns.KIND.META_ITEM and not ns:IsOverlayKind(ctx.kind)
 		end,
 	},
 	{
@@ -3427,6 +3421,7 @@ local EDIT_TITLE_BY_KIND = {
 	[ns.KIND.USER_REMINDER] = "Edit Reminder",
 	[ns.KIND.META_ITEM] = "Edit Item Tracker",
 	[ns.KIND.USER_OVERLAY] = "Edit Overlay",
+	[ns.KIND.META_OVERLAY] = "Edit Overlay",
 }
 
 -- The add/edit and New Container dialogs share one look: Blizzard's panel art, ButtonFrameTemplate
@@ -3825,7 +3820,7 @@ local function CreateAddDialog()
 			end
 			ns:RefreshTBTSections()
 			dialog:Hide()
-		elseif ctx.mode == "edit" and ctx.kind == ns.KIND.USER_OVERLAY then
+		elseif ctx.mode == "edit" and ns:IsOverlayKind(ctx.kind) then
 			-- Phase 95: only a control the user touched is handed to the writer, so an untouched
 			-- Save writes nothing and a hand-edited saved value cannot block it. SetOverlayAppearance
 			-- refreshes the drawn overlays itself; no tracker path or preview timer runs for an
@@ -3924,7 +3919,8 @@ local function CreateAddDialog()
 			end
 			wipe(ctx)
 			ctx.mode = "edit"
-			ctx.kind = ns.KIND.USER_OVERLAY
+			-- userOverlay or metaOverlay (Phase 96): both share every overlay field rule.
+			ctx.kind = ns:KeyKind(key)
 			ctx.editingKey = key
 			dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind])
 			confirmBtn:SetText("Save")
