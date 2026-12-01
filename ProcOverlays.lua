@@ -431,7 +431,8 @@ function ns:ResolveOverlayCooldownIDs()
 	end
 
 	-- The Overlays tab's tile warning follows, only on a real change and never mid-drag (the drag
-	-- owns the panel's OnUpdate; its EndDrag refreshes the sections itself).
+	-- owns the panel's OnUpdate; its EndDrag refreshes the sections itself). The refresh also
+	-- restarts the buff preview timers while the CDM window is open, which is cosmetic only.
 	if
 		TrackedSetChanged()
 		and ns.RefreshTBTSections

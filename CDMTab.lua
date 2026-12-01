@@ -287,8 +287,9 @@ local function RenumberOverlaySection(sectionKey)
 	end
 end
 
--- After any overlay change from this tab: the tiles, then the drawn art. Never the buff preview
--- timers -- an overlay is not a tracker.
+-- After any overlay change from this tab: the tiles, then the drawn art. ns:RefreshTBTSections
+-- also restarts every buff preview timer while the CDM window is open (ns.configOpen); that is
+-- cosmetic only, the previews start over and nothing else changes.
 local function RefreshAfterOverlayChange()
 	ns:RefreshTBTSections()
 	ns:RefreshOverlays()
