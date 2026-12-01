@@ -3150,7 +3150,7 @@ local TRACKER_FIELDS = {
 				return ok, msg
 			end
 			local lead = ReadDurationBox(state)
-			if type(lead) == "number" and lead > d then
+			if type(lead) == "number" and lead > d + 1e-6 then
 				return false, "Lead time cannot be longer than Duration"
 			end
 			return true

@@ -1447,7 +1447,7 @@ function ns:UpdateMetaReminderLead(key, fields, fieldKeys)
 		if not (type(lead) == "number" and lead > 0) then
 			return false, "Enter a lead time"
 		end
-		if type(entry.duration) == "number" and lead > entry.duration then
+		if type(entry.duration) == "number" and lead > entry.duration + 1e-6 then
 			return false, "Lead time cannot be longer than Duration"
 		end
 		entry.leadTime = lead
