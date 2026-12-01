@@ -2411,6 +2411,9 @@ local function MakeOverlayColorField()
 				local function Live()
 					return gen == state.pickerGen and dialog:IsShown()
 				end
+				-- Set once this picker has reported a colour other than its opening one; from then on
+				-- every callback is a choice, a return to the opening colour included.
+				local changed = false
 				ColorPickerFrame:SetupColorPickerAndShow({
 					r = r,
 					g = g,
@@ -2422,9 +2425,17 @@ local function MakeOverlayColorField()
 						end
 						local nr, ng, nb = ColorPickerFrame:GetColorRGB()
 						-- The picker reports its own opening colour while it sets up; that is not
-						-- a choice, and must not mark the colour touched.
-						if math.abs(nr - r) < 0.0001 and math.abs(ng - g) < 0.0001 and math.abs(nb - b) < 0.0001 then
-							return
+						-- a choice, and must not mark the colour touched. Only until the user
+						-- has moved off it: a later return to the opening colour is kept.
+						if not changed then
+							if
+								math.abs(nr - r) < 0.0001
+								and math.abs(ng - g) < 0.0001
+								and math.abs(nb - b) < 0.0001
+							then
+								return
+							end
+							changed = true
 						end
 						state.value = { r = nr, g = ng, b = nb }
 						state.touched = true
