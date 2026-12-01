@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: executing
-last_updated: "2026-11-30"
-last_activity: 2026-11-30 — Phase 98 planned (2 plans, 2 waves), plan check passed
+last_updated: "2026-12-01"
+last_activity: 2026-12-01 — Phase 98 executed (2/2 plans), verification human_needed
 progress:
   total_phases: 10
   completed_phases: 0
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 98 of 94-103 (Forever Potion Meta-Trackers) — planned, ready to execute
-Plan: 0 of 2 (98-01 wave 1: Core/Providers; 98-02 wave 2: Display/CDMTab)
-Status: Phases 94, 95, 96 and 97 human_needed (in-game checks deferred to Phase 102); Phase 98 planned, next is executing it
-Last activity: 2026-11-30 — Phase 98 planned autonomously: 20 Forever potion IDs verified on Wowhead Forever (tooltip endpoint). The Discolored Healing line is included per CONTEXT's "Forever additions are included", decided by the orchestrator with the user AFK; raise it at Release Review
+Phase: 98 of 94-103 (Forever Potion Meta-Trackers) — executed, human_needed
+Plan: 2 of 2 (98-01 Core/Providers; 98-02 Display/CDMTab; review fix WR-01/IN-02)
+Status: Phases 94, 95, 96, 97 and 98 human_needed (in-game checks deferred to Phase 102); next is Phase 99
+Last activity: 2026-12-01 — Phase 98 executed: potion family pick/count/cooldown (Providers), Suggested tiles and grey-at-0 (CDMTab/Display); 11 in-game checks deferred to Phase 102 (98-VERIFICATION.md). Review IN-01 (Discolored potion shown over the plain one at levels 5-11 and 60) needs a user decision at Release Review. Planning: Phase 98 planned autonomously: 20 Forever potion IDs verified on Wowhead Forever (tooltip endpoint). The Discolored Healing line is included per CONTEXT's "Forever additions are included", decided by the orchestrator with the user AFK; raise it at Release Review
 
 Next: Phase 94, Overlays Tab and Custom Overlays (`/gsd-plan-phase 94`). 10 phases: 94-100 features,
 101 Cleanup, 102 Testing Pass, 103 Release Review (ART-01 ships the user's art there).

@@ -450,8 +450,8 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   3. Using a potion shows the shared 120s potion cooldown on the tiles, readable in combat
   4. With no potion of its family in the bags, the tile stays, desaturated, with a count of 0
 **Plans**: 2 plans in 2 waves
-- [ ] 98-01-PLAN.md — Forever potion family keys and table, best-rank pick, count/cooldown, decrement provider, level/item-load routing
-- [ ] 98-02-PLAN.md — Display icon/count/empty grey, Cooldowns Suggested tiles, tracker creation, deploy
+- [x] 98-01-PLAN.md — Forever potion family keys and table, best-rank pick, count/cooldown, decrement provider, level/item-load routing
+- [x] 98-02-PLAN.md — Display icon/count/empty grey, Cooldowns Suggested tiles, tracker creation, deploy
 **UI hint**: yes
 
 ### Phase 99: Reminder Lead Time and Suggested Reminders
@@ -590,7 +590,7 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
 | 95. Overlay Appearance, Duration Indicator and Preview | v0.6.0 | 0/TBD | Not started | - |
 | 96. Forever Suggested Procs | v0.6.0 | 4/4 | Executed (human_needed) | 2026-11-30 |
 | 97. Forever Stack Counter | v0.6.0 | 1/1 | Executed (human_needed) | 2026-11-30 |
-| 98. Forever Potion Meta-Trackers | v0.6.0 | 0/TBD | Not started | - |
+| 98. Forever Potion Meta-Trackers | v0.6.0 | 2/2 | Executed (human_needed) | 2026-12-01 |
 | 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 0/TBD | Not started | - |
 | 100. Meta Tracker Identity | v0.6.0 | 0/TBD | Not started | - |
 | 101. Cleanup | v0.6.0 | 0/TBD | Not started | - |
