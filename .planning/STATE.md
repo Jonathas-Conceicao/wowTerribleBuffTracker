@@ -4,7 +4,7 @@ milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: executing
 last_updated: "2026-11-30"
-last_activity: 2026-11-30 — Phase 97 executed (1/1 plans), verification human_needed
+last_activity: 2026-11-30 — Phase 98 planned (2 plans, 2 waves), plan check passed
 progress:
   total_phases: 10
   completed_phases: 0
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 97 of 94-103 (Forever Stack Counter) — executed, verification human_needed
-Plan: 1 of 1 complete (97-01); counter refreshes on auraDataCached replacement only, throttled poll fallback unbuilt (Phase 102 check decides)
-Status: Phases 94, 95, 96 and 97 human_needed (in-game checks deferred to Phase 102); next is Phase 98
-Last activity: 2026-11-30 — Phase 97 executed autonomously: Forever-only TBT-owned stack number over Merge Mode buff icons and bar icons (97-VERIFICATION.md: human_needed, 6 in-game items)
+Phase: 98 of 94-103 (Forever Potion Meta-Trackers) — planned, ready to execute
+Plan: 0 of 2 (98-01 wave 1: Core/Providers; 98-02 wave 2: Display/CDMTab)
+Status: Phases 94, 95, 96 and 97 human_needed (in-game checks deferred to Phase 102); Phase 98 planned, next is executing it
+Last activity: 2026-11-30 — Phase 98 planned autonomously: 20 Forever potion IDs verified on Wowhead Forever (tooltip endpoint). The Discolored Healing line is included per CONTEXT's "Forever additions are included", decided by the orchestrator with the user AFK; raise it at Release Review
 
 Next: Phase 94, Overlays Tab and Custom Overlays (`/gsd-plan-phase 94`). 10 phases: 94-100 features,
 101 Cleanup, 102 Testing Pass, 103 Release Review (ART-01 ships the user's art there).

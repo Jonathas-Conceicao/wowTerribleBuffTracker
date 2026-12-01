@@ -449,7 +449,9 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   2. Each placed tile shows the highest rank of its family in the bags that the player can use, with that rank's count, and follows the bags as potions are gained or used
   3. Using a potion shows the shared 120s potion cooldown on the tiles, readable in combat
   4. With no potion of its family in the bags, the tile stays, desaturated, with a count of 0
-**Plans**: TBD
+**Plans**: 2 plans in 2 waves
+- [ ] 98-01-PLAN.md — Forever potion family keys and table, best-rank pick, count/cooldown, decrement provider, level/item-load routing
+- [ ] 98-02-PLAN.md — Display icon/count/empty grey, Cooldowns Suggested tiles, tracker creation, deploy
 **UI hint**: yes
 
 ### Phase 99: Reminder Lead Time and Suggested Reminders
