@@ -426,8 +426,13 @@ local function AppendBlizzardBody(getter, id)
 	local sellPriceType = Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice
 	for i = 2, #data.lines do
 		local line = data.lines[i]
-		local left = type(line) == "table" and line.leftText or nil
-		local lineType = type(line) == "table" and line.type or nil
+		-- Read without an `and`/`or` test: a boolean test on a secret value throws before the
+		-- issecretvalue screens below could run (Phase 100 review iteration 2, WR-01).
+		local left, lineType
+		if type(line) == "table" then
+			left = line.leftText
+			lineType = line.type
+		end
 		local isSellPrice = sellPriceType ~= nil and not issecretvalue(lineType) and lineType == sellPriceType
 		if not isSellPrice and not issecretvalue(left) and type(left) == "string" then
 			local wrap = line.wrapText
