@@ -977,7 +977,10 @@ function ns:GetActiveTimers()
 			end
 		elseif
 			ns.reminderAuraID[key] == nil
-			or (proc.section ~= "hidden" and (ns.configOpen or ns.editModeActive or ns:ReminderInLead(proc, now)))
+			or (
+				proc.section ~= "hidden"
+				and (ns.configOpen or ns.editModeActive or ns:ReminderInLead(proc, now, ns.db.trackedBuffs[key]))
+			)
 		then
 			activeTimerSet[key] = proc
 		end
@@ -1814,21 +1817,38 @@ end
 -- a sweep and countdown, on a clickable reminder. The timer's duration is the aura's real one
 -- whenever ns:RefreshAuraStates could read it (57.2-05 sync), the typed one otherwise. An
 -- duration-less timer has no end to lead, so it keeps the reminder hidden.
+-- Phase 99 (LEAD-02): the lead is the entry's saved leadTime when it holds a positive number,
+-- else the default above (ns:DefaultReminderLead, shared with the tracker dialog's pre-fill). A
+-- never-edited reminder keeps leadTime nil and therefore today's behaviour; nothing here writes
+-- the entry, so the default is never saved from a read.
 -- Allocation-free: no aura read, two hash lookups, one GetTime only while a timer runs.
 local REMINDER_LEAD_FRACTION = 0.1
 local REMINDER_LEAD_MIN = 1
 
+-- Phase 99: the default lead for a reminder with no saved leadTime. On ns because CDMTab.lua's
+-- dialog pre-fills the lead time field with it. Callers pass a positive number.
+function ns:DefaultReminderLead(duration)
+	local lead = duration * REMINDER_LEAD_FRACTION
+	if lead < REMINDER_LEAD_MIN then
+		lead = REMINDER_LEAD_MIN
+	end
+	return lead
+end
+
 -- True while a running reminder timer is inside its lead window. The one definition both
 -- ns:ReminderGate (shows the reminder) and ns:GetActiveTimers (hands the timer to Display, so the
--- icon carries its sweep and countdown) ask, so the two cannot disagree.
-function ns:ReminderInLead(timer, now)
+-- icon carries its sweep and countdown) ask, so the two cannot disagree. entry is the reminder's
+-- saved tracker; its leadTime is read per call (never cached on the timer, so an edit applies
+-- to a running timer) and type-checked before any compare, so a malformed saved value falls
+-- back to the default instead of raising.
+function ns:ReminderInLead(timer, now, entry)
 	local duration = timer.duration
 	if not duration or duration <= 0 then
 		return false
 	end
-	local lead = duration * REMINDER_LEAD_FRACTION
-	if lead < REMINDER_LEAD_MIN then
-		lead = REMINDER_LEAD_MIN
+	local lead = entry and entry.leadTime
+	if type(lead) ~= "number" or lead <= 0 then
+		lead = ns:DefaultReminderLead(duration)
 	end
 	return timer.expiresAt - now <= lead
 end
@@ -1841,7 +1861,7 @@ function ns:ReminderGate(key, entry)
 	if timer == nil then
 		return ns.auraState[key] == false
 	end
-	return ns:ReminderInLead(timer, GetTime())
+	return ns:ReminderInLead(timer, GetTime(), entry)
 end
 
 -- Phase 57 DTRK-03: true when any reminder filed in that container must draw (a missing buff
