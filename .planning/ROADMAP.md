@@ -494,7 +494,10 @@ Plans:
   2. The overlay drain tick, the stack counter update and the CDM item walk allocate nothing per frame and do no redundant work
   3. `stylua .` leaves no diff, line endings are intact (`git ls-files --eol`), and the release scripts are checked
   4. The temporary probe (`tools/TBTProbe/`) is in neither the TOC load list nor the packaged file set
-**Plans**: TBD
+**Plans**: 1 plan
+
+Plans:
+- [ ] 101-01-PLAN.md — dead overlay function removed, colour check and potion tiles unified, preview range dirty-checked, stylua/eol/node checks/deploy
 
 ### Phase 102: Testing Pass
 **Goal**: The user confirms the milestone in game on both clients
