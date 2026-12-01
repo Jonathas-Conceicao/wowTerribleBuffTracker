@@ -468,6 +468,14 @@ local function ReleaseItem(itemFrame)
 	if not placedOn[itemFrame] then
 		return
 	end
+	-- The stack number is TBT-only and cannot raise, so it goes first: a raise in the Blizzard
+	-- restyling below must not leave it shown on the container after Merge Mode is off.
+	local sf = stackFrameOf[itemFrame]
+	if sf then
+		sf.active = false
+		sf:Hide()
+	end
+	stackSeen[itemFrame] = nil
 	CaptureBlizzardAnchor(itemFrame)
 	local viewer = itemFrame:GetParent()
 	itemFrame:ClearAllPoints()
@@ -481,12 +489,6 @@ local function ReleaseItem(itemFrame)
 		itemFrame:SetPoint("TOPLEFT", viewer, "TOPLEFT", 0, 0)
 	end
 	RestoreBlizzardStyle(itemFrame, viewer)
-	local sf = stackFrameOf[itemFrame]
-	if sf then
-		sf.active = false
-		sf:Hide()
-	end
-	stackSeen[itemFrame] = nil
 	origPoint[itemFrame], origRel[itemFrame], origRelPoint[itemFrame] = nil, nil, nil
 	origX[itemFrame], origY[itemFrame] = nil, nil
 	placedOn[itemFrame], placedGen[itemFrame], placedID[itemFrame] = nil, nil, nil
