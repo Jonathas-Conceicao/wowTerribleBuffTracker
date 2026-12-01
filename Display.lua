@@ -409,15 +409,16 @@ local function TooltipLineColor(color)
 end
 
 -- Appends Blizzard's own tooltip body for a spell or item, skipping its first (name) line. getter is
--- C_TooltipInfo.GetSpellByID or GetItemByID, or nil where the client has no such API, which makes
--- this a no-op. A line whose text is secret or not a string is skipped, never compared or joined.
+-- C_TooltipInfo.GetSpellByID or GetItemByID, or nil where the client has no such API. Returns true
+-- when the client supplied the data, false when nothing was appended (no API, an error, no lines).
+-- A line whose text is secret or not a string is skipped, never compared or joined.
 local function AppendBlizzardBody(getter, id)
 	if type(getter) ~= "function" then
-		return
+		return false
 	end
 	local ok, data = pcall(getter, id)
 	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then
-		return
+		return false
 	end
 	for i = 2, #data.lines do
 		local line = data.lines[i]
@@ -432,6 +433,23 @@ local function AppendBlizzardBody(getter, id)
 				GameTooltip:AddLine(left, lr, lg, lb, true)
 			end
 		end
+	end
+	return true
+end
+
+-- Phase 100 review WR-02: the spell body when C_TooltipInfo gave nothing (missing API or a failed
+-- call; Forever's API docs list both getters, so this is a fail-safe, not a Forever path). Only the
+-- description is kept, the part a meta spell tooltip is for. An item has no such one-call fallback,
+-- so its body is left out and the header, one-liner and TBT's own lines still show.
+local function AppendSpellDescription(spellID)
+	local getDescription = C_Spell.GetSpellDescription
+	if type(getDescription) ~= "function" then
+		return
+	end
+	local ok, description = pcall(getDescription, spellID)
+	if ok and not issecretvalue(description) and type(description) == "string" and description ~= "" then
+		local r, g, b = NORMAL_FONT_COLOR:GetRGB()
+		GameTooltip:AddLine(description, r, g, b, true)
 	end
 end
 
@@ -498,8 +516,8 @@ function ns:ShowMetaTrackerTooltip(frame, key, proc, opts)
 		AppendBlizzardBody(tooltipInfo and tooltipInfo.GetItemByID, itemID)
 	elseif spellID then
 		spellResolves = C_Spell.GetSpellInfo(spellID) ~= nil
-		if spellResolves then
-			AppendBlizzardBody(tooltipInfo and tooltipInfo.GetSpellByID, spellID)
+		if spellResolves and not AppendBlizzardBody(tooltipInfo and tooltipInfo.GetSpellByID, spellID) then
+			AppendSpellDescription(spellID)
 		end
 	end
 
