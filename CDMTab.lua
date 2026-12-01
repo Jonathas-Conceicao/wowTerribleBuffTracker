@@ -50,11 +50,19 @@ local function StartPreview()
 	ns:RefreshTBTSections()
 	ns.configOpen = true
 	ns:StartAllPreviewTimers()
+	-- Phase 95 (PROC-07): overlays preview while the CDM window is open. Guarded so load order
+	-- never matters; overlay keys never enter ns.previewTimers.
+	if ns.SetOverlayPreview then
+		ns:SetOverlayPreview(true)
+	end
 end
 
 local function StopPreview()
 	ns.configOpen = false
 	ns:ClearAllTimers()
+	if ns.SetOverlayPreview then
+		ns:SetOverlayPreview(false)
+	end
 end
 
 -- Phase 46 (ITEM-01/T-46-06): coalesces a BAG_UPDATE burst into at most one item-catalogue
@@ -488,11 +496,15 @@ local function CreateIconFrame(parent)
 				return
 			end
 			-- Phase 94 (PROC-06): an overlay moves between Overlays and Not Displayed only, or is
-			-- removed. No Edit yet (the overlay editor is Phase 95). Like the tracker menu below,
+			-- removed, or edited (Phase 95, the tracker edit flow). Like the tracker menu below,
 			-- every button acts on the key the menu was opened for, never on self.spellID.
 			if ns:IsOverlayKey(self.spellID) then
 				MenuUtil.CreateContextMenu(self, function(_owner, rootDescription)
 					local overlayKey = self.spellID
+					-- Reached through the ns field, like the tracker Edit below.
+					rootDescription:CreateButton("Edit", function()
+						ns.tbtAddDialog.OpenForEdit(overlayKey)
+					end)
 					if sectionName ~= ns.OVERLAY_SECTION_KEY then
 						rootDescription:CreateButton("Move to Overlays", function()
 							ns:SetOverlaySection(overlayKey, ns.OVERLAY_SECTION_KEY)
@@ -3292,6 +3304,7 @@ local EDIT_TITLE_BY_KIND = {
 	[ns.KIND.USER_BUFF] = "Edit Buff Tracker",
 	[ns.KIND.USER_REMINDER] = "Edit Reminder",
 	[ns.KIND.META_ITEM] = "Edit Item Tracker",
+	[ns.KIND.USER_OVERLAY] = "Edit Overlay",
 }
 
 -- The add/edit and New Container dialogs share one look: Blizzard's panel art, ButtonFrameTemplate
@@ -3401,6 +3414,8 @@ local function CreateAddDialog()
 	local focusRing = {}
 	local values = {}
 	local readKeys = {}
+	-- Phase 95: the overlay edit's reused array of the entry keys whose control was touched.
+	local touchedKeys = {}
 
 	-- Declared before the build loop so a field's build may anchor to an earlier sibling built
 	-- earlier in TRACKER_FIELDS (a later sibling is not built yet and returns nil).
@@ -3688,6 +3703,25 @@ local function CreateAddDialog()
 			end
 			ns:RefreshTBTSections()
 			dialog:Hide()
+		elseif ctx.mode == "edit" and ctx.kind == ns.KIND.USER_OVERLAY then
+			-- Phase 95: only a control the user touched is handed to the writer, so an untouched
+			-- Save writes nothing and a hand-edited saved value cannot block it. SetOverlayAppearance
+			-- refreshes the drawn overlays itself; no tracker path or preview timer runs for an
+			-- overlay key.
+			wipe(touchedKeys)
+			for _, field in ipairs(fieldStates) do
+				local entryKey = field.def.entryKey
+				if field.relevant and entryKey and field.state.touched then
+					touchedKeys[#touchedKeys + 1] = entryKey
+				end
+			end
+			local ok, reason = ns:SetOverlayAppearance(ctx.editingKey, values, touchedKeys)
+			if not ok then
+				ShowError(reason or "")
+				return
+			end
+			ns:RefreshTBTSections()
+			dialog:Hide()
 		elseif ctx.mode == "add" then
 			local ok, reason = ns:AddTrackedBuff(values.spellID, values.duration, nil, {
 				trackerType = ctx.kind,
@@ -3760,8 +3794,31 @@ local function CreateAddDialog()
 	-- must never open the dialog. kind comes from the saved entry's own trackerType, never from
 	-- the active tab or the key shape.
 	dialog.OpenForEdit = function(key)
-		-- Phase 94: overlays have no edit yet (Phase 95); an overlay key never opens this dialog.
+		-- Phase 95 (PROC-04): an overlay key opens the same dialog in overlay edit mode.
 		if ns:IsOverlayKey(key) then
+			local overlay = ns.db and ns.db.overlays and ns.db.overlays[key]
+			if not overlay then
+				return
+			end
+			wipe(ctx)
+			ctx.mode = "edit"
+			ctx.kind = ns.KIND.USER_OVERLAY
+			ctx.editingKey = key
+			dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind])
+			confirmBtn:SetText("Save")
+			advancedSideTab:SetShown(false)
+			for _, field in ipairs(fieldStates) do
+				local def, state = field.def, field.state
+				def.reset(state, ctx)
+				-- A hidden field's prefill expects a tracker record (load calls ns:TrackerLoad,
+				-- duration formats entry.duration), never an overlay record.
+				if not def.visible or def.visible(state, ctx) then
+					def.prefill(state, overlay, ctx)
+				end
+			end
+			SelectGeneral()
+			dialog:Show()
+			FocusFirstShown()
 			return
 		end
 		local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
@@ -3808,6 +3865,12 @@ local function CreateAddDialog()
 	-- editingKey can reach the next open in either mode.
 	dialog:SetScript("OnHide", function()
 		wipe(ctx)
+		-- Phase 95: a colour picker this dialog opened is hidden and its callbacks invalidated, so a
+		-- late swatchFunc can never write into a closed or re-opened dialog.
+		local color = fieldById.overlayColor
+		if color and color.state.ClosePicker then
+			color.state.ClosePicker()
+		end
 	end)
 
 	return dialog
