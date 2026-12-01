@@ -104,12 +104,168 @@ function ns:OverlayScale(entry)
 	return ns.OVERLAY_DEFAULT_SCALE
 end
 
+-- Appearance (Phase 95, PROC-04/05). Every field is optional on a record and absent until the user
+-- sets it; every reader below resolves the default at read time and never writes the record.
+-- Record shape additions: art = registry id, color = { r, g, b }, scale (fraction, 1 = Blizzard's
+-- size), position = a PARTS key, indicator = "down" | "up" | "left" | "right".
+ns.OVERLAY_SCALE_MIN = 0.5
+ns.OVERLAY_SCALE_MAX = 2
+
+local OVERLAY_TEXTURE_DIR = "Interface\\AddOns\\TerribleBuffTracker\\Media\\Textures\\"
+local PLACEHOLDER_TEXTURE = "Interface\\Buttons\\WHITE8X8"
+
+-- The art picker's data: one row per shipped texture, the picker lists whatever rows exist. Phase
+-- 96 adds rows of the form { id, label, file = "overlay_<name>" } with the file under
+-- Media/Textures; scripts/overlay-art-check.js proves the rows and the files match.
+ns.OVERLAY_ART = {
+	{
+		id = "placeholder",
+		label = "Placeholder",
+		path = PLACEHOLDER_TEXTURE,
+		defaultColor = { r = 1, g = 0.82, b = 0 },
+		defaultAlpha = 0.35,
+	},
+}
+ns.OVERLAY_DEFAULT_ART = "placeholder"
+
+local ART_BY_ID = {}
+local ART_PATH = {}
+for _, row in ipairs(ns.OVERLAY_ART) do
+	ART_BY_ID[row.id] = row
+	ART_PATH[row.id] = row.path or (OVERLAY_TEXTURE_DIR .. row.file)
+end
+
+ns.OVERLAY_INDICATORS = {
+	{ key = "none", label = "None" },
+	{ key = "down", label = "Down" },
+	{ key = "up", label = "Up" },
+	{ key = "left", label = "Left" },
+	{ key = "right", label = "Right" },
+}
+-- "none" is a picker choice only, never stored: absent = none.
+local INDICATOR_STORED = { down = true, up = true, left = true, right = true }
+
+function ns:OverlayArt(entry)
+	local id = entry and entry.art
+	if type(id) == "string" and ART_BY_ID[id] then
+		return ART_BY_ID[id]
+	end
+	return ART_BY_ID[ns.OVERLAY_DEFAULT_ART]
+end
+
+local function ValidUnit(v)
+	return type(v) == "number" and v >= 0 and v <= 1
+end
+
+function ns:OverlayColor(entry)
+	local c = entry and entry.color
+	if type(c) == "table" and ValidUnit(c.r) and ValidUnit(c.g) and ValidUnit(c.b) then
+		return c.r, c.g, c.b
+	end
+	local d = ns:OverlayArt(entry).defaultColor
+	if d then
+		return d.r, d.g, d.b
+	end
+	return 1, 1, 1
+end
+
+function ns:OverlayIndicator(entry)
+	local v = entry and entry.indicator
+	if type(v) == "string" and INDICATOR_STORED[v] then
+		return v
+	end
+	return nil
+end
+
+local function IsFinite(v)
+	return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function Clamp01(v)
+	return math.min(1, math.max(0, v))
+end
+
+-- field name -> validator(value) returning ok, normalised. nil always means "clear to default".
+local APPEARANCE_FIELDS = {
+	art = function(v)
+		if v == nil then
+			return true, nil
+		end
+		return type(v) == "string" and ART_BY_ID[v] ~= nil, v
+	end,
+	color = function(v)
+		if v == nil then
+			return true, nil
+		end
+		if type(v) ~= "table" then
+			return false
+		end
+		local r, g, b = v.r, v.g, v.b
+		if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then
+			return false
+		end
+		if not (IsFinite(r) and IsFinite(g) and IsFinite(b)) then
+			return false
+		end
+		return true, { r = Clamp01(r), g = Clamp01(g), b = Clamp01(b) }
+	end,
+	scale = function(v)
+		if v == nil then
+			return true, nil
+		end
+		if not IsFinite(v) then
+			return false
+		end
+		return true, math.min(ns.OVERLAY_SCALE_MAX, math.max(ns.OVERLAY_SCALE_MIN, v))
+	end,
+	position = function(v)
+		if v == nil then
+			return true, nil
+		end
+		return type(v) == "string" and PARTS[v] ~= nil, v
+	end,
+	indicator = function(v)
+		if v == nil then
+			return true, nil
+		end
+		return type(v) == "string" and INDICATOR_STORED[v] == true, v
+	end,
+}
+
+-- Writes only the listed fields that are appearance fields; validates all first, writes nothing on
+-- any failure. A nil value clears the field back to its default (an explicit user action).
+function ns:SetOverlayAppearance(key, values, keys)
+	local entry = ns.db and ns.db.overlays and ns.db.overlays[key]
+	if not entry then
+		return false, "Overlay not found"
+	end
+	values = values or {}
+	local normalised = {}
+	for _, name in ipairs(keys or {}) do
+		local validate = APPEARANCE_FIELDS[name]
+		if validate then
+			local v = values[name]
+			if issecretvalue(v) then
+				return false, "Invalid " .. name
+			end
+			local ok, norm = validate(v)
+			if not ok then
+				return false, "Invalid " .. name
+			end
+			normalised[name] = { norm }
+		end
+	end
+	for name, box in pairs(normalised) do
+		entry[name] = box[1]
+	end
+	ns:RefreshOverlays()
+	return true
+end
+
 ---------------------------------------------------------------------------------------------------
 -- Drawing. One TBT-owned parent at screen centre, like Blizzard's SpellActivationOverlayFrame;
 -- each overlay key owns up to two art frames (two for a complex position), created once and kept,
 -- never reallocated per show.
-
-local PLACEHOLDER_TEXTURE = "Interface\\Buttons\\WHITE8X8"
 
 local parentFrame
 local artFrames = {}
@@ -180,7 +336,7 @@ local function SlotsFor(key)
 	return slots
 end
 
-local function PlaceArt(frame, simple, scale)
+local function PlaceArt(frame, simple, scale, path, r, g, b, a)
 	local geo = SIMPLE[simple]
 	frame:ClearAllPoints()
 	frame:SetPoint(geo.point, parentFrame, geo.relPoint, geo.x, geo.y)
@@ -194,9 +350,20 @@ local function PlaceArt(frame, simple, scale)
 	end
 	local texture = frame.texture
 	texture:SetTexCoord(left, right, top, bottom)
-	-- Placeholder until Phase 96 ships proc art: a translucent gold block.
-	texture:SetTexture(PLACEHOLDER_TEXTURE)
-	texture:SetVertexColor(1, 0.82, 0, 0.35)
+	texture:SetTexture(path)
+	if path ~= PLACEHOLDER_TEXTURE then
+		-- A missing file: Forever returns true from SetTexture and nil from GetTexture.
+		local set = texture:GetTexture()
+		if not issecretvalue(set) and set == nil then
+			path = PLACEHOLDER_TEXTURE
+			texture:SetTexture(path)
+		end
+	end
+	texture:SetVertexColor(r, g, b, a)
+	frame.artPath = path
+	frame.artAlpha = a
+	frame.flipH = H_FLIPPED[simple] == true
+	frame.flipV = V_FLIPPED[simple] == true
 end
 
 -- Draws the overlay at its position and scale. Plays Blizzard's proc sound once per key on the
@@ -210,6 +377,10 @@ function ns:ShowOverlayArt(key)
 	EnsureParent()
 	local parts = PARTS[ns:OverlayPosition(entry)]
 	local scale = ns:OverlayScale(entry)
+	local row = ns:OverlayArt(entry)
+	local path = ART_PATH[row.id]
+	local r, g, b = ns:OverlayColor(entry)
+	local a = row.defaultAlpha or 1
 	local slots = SlotsFor(key)
 	for i = 1, 2 do
 		local simple = parts[i]
@@ -219,7 +390,7 @@ function ns:ShowOverlayArt(key)
 				frame = NewArtFrame(parentFrame)
 				slots[i] = frame
 			end
-			PlaceArt(frame, simple, scale)
+			PlaceArt(frame, simple, scale, path, r, g, b, a)
 			if frame.animOut then
 				-- In case it is fading out: Blizzard stops the fade and shows it again. The fade
 				-- paused the pulse, so a frame still on screen resumes it.
