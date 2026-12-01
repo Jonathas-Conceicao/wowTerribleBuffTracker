@@ -64,7 +64,7 @@ end
 
 -- Ordered list of meta-buff keys for CDM tab Suggested section.
 -- Per-key display data (icon, label, duration, spellID) comes from ns:GetDisplayInfoForKey;
--- description text is CDMTab-local (META_DESCRIPTIONS in CDMTab.lua).
+-- tooltip name and one-liner live in Display.lua (META_TRACKER_TEXT, read by ns:ShowMetaTrackerTooltip).
 ns.SUGGESTED_KEYS = { ns.META_KEY.LUST, ns.META_KEY.TRINKET, ns.META_KEY.POT }
 
 -- Hoisted to module scope (was function-local inside ns:InitBuffEngine) because the schema

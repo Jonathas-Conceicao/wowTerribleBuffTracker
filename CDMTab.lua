@@ -19,17 +19,6 @@ local function TabIcon(name)
 	return TAB_ICON_DIR .. name .. tabIconSuffix
 end
 
--- Description text for meta-buff tiles in the CDM Suggested section (D-06/D-07 Phase 23).
--- Kept CDMTab-local — this is settings UX text, not provider concern.
-local META_DESCRIPTIONS = {
-	[ns.META_KEY.TRINKET] = "Tracks all current season's on-use trinkets",
-	[ns.META_KEY.POT] = "Tracks all current season's damage potions",
-	[ns.META_KEY.LUST] = "Matches all Heroism/Bloodlust effects",
-	[ns.META_KEY.POT_HEALTH] = "Tracks your best Healing Potion",
-	[ns.META_KEY.POT_MANA] = "Tracks your best Mana Potion",
-	[ns.META_KEY.POT_REJUV] = "Tracks your best Rejuvenation Potion",
-}
-
 -- Phase 35.1 (CFG-01): the Suggested section's grid reserves its first two slots for the
 -- add (+) square and the gear (config) square, in that order. One constant is the single
 -- source for both squares' layoutIndex and the catalog's starting slot, so adding a third
@@ -380,6 +369,7 @@ local function CreateIconFrame(parent)
 		if ns:IsOverlayKey(self.spellID) then
 			ns:ShowBuffTooltip(self, { spellID = ns:OverlayKeySpellID(self.spellID) }, {
 				showSpellID = true,
+				metaKey = self.spellID,
 			})
 			if self.sectionName ~= "suggested" and not ns:IsOverlayTrackedByCDM(self.spellID) then
 				GameTooltip:AddLine("Not tracked by the Cooldown Manager — add it there", RED_FONT_COLOR:GetRGB())
@@ -408,9 +398,9 @@ local function CreateIconFrame(parent)
 		-- Covers Suggested and tracked tiles alike: both key on the metaItem:<itemID> shape.
 		local hoveredItemID = ns:ItemKeyItemID(self.spellID)
 		if hoveredItemID then
-			GameTooltip_SetDefaultAnchor(GameTooltip, self)
-			-- Shared with the on-screen icons (Display.lua), including the uncached fallback.
-			ns:SetTooltipItem(hoveredItemID)
+			-- A metaItem key is always a meta tracker: the item body comes from the shared meta
+			-- helper under the TBT Meta Tracker header (it shares the uncached fallback).
+			ns:ShowMetaTrackerTooltip(self, self.spellID)
 			local heldCount = ns:TrackedItemCount(self.spellID) or ns:ItemCatalogueCount(hoveredItemID)
 			if type(heldCount) == "number" then
 				GameTooltip:AddLine(" ")
@@ -432,6 +422,7 @@ local function CreateIconFrame(parent)
 			if fallbackSpellID then
 				ns:ShowBuffTooltip(self, { spellID = fallbackSpellID }, {
 					showSpellID = true,
+					metaKey = self.spellID,
 				})
 				-- Phase 57.3 (LOAD-03): say why a greyed tile is not loaded. Hover-time only.
 				local reason = ns:TrackerLoadReason(self.spellID)
@@ -456,17 +447,12 @@ local function CreateIconFrame(parent)
 			spellID = info.spellID,
 			label = (entry and entry.label) or info.label,
 			duration = duration,
+			key = self.spellID,
 		}
 
-		-- A provider-owned constant array (never rebuilt per hover) wins over the static
-		-- single-line wrap below with no per-hover table construction; passed by reference,
-		-- not wrapped again.
-		local description = META_DESCRIPTIONS[self.spellID]
-		local extraLines = info.descriptionLines or (description and { description }) or nil
 		ns:ShowBuffTooltip(self, proc, {
 			showSpellID = type(info.spellID) == "number",
 			showDuration = duration ~= nil,
-			extraLines = extraLines,
 		})
 		-- Phase 57.3 (LOAD-03): say why a greyed tile is not loaded (not known, or Load is Never),
 		-- so a tracker that went grey after the update explains itself. Hover-time only.
