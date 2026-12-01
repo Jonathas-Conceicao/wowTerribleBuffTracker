@@ -4,7 +4,7 @@ milestone: v0.6.0
 milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: executing
 last_updated: "2026-12-01"
-last_activity: 2026-12-01 — Phase 100 executed (2/2 plans), verification human_needed, code review clean after 3 iterations
+last_activity: 2026-12-01 — Phase 101 Cleanup executed (1/1 plan), verification passed, code review 2 info (IN-01 fixed, IN-02 skipped)
 progress:
   total_phases: 10
   completed_phases: 0
@@ -25,9 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 100 of 94-103 (Meta Tracker Identity) — executed, human_needed
-Plan: 2 of 2 done (100-01 meta predicate + shared meta tooltip helper; 100-02 CDM tab banner per meta tile + tooltip routing; in-game checks deferred to Phase 102)
-Status: Phases 94, 95, 96, 97, 98, 99 and 100 human_needed (in-game checks deferred to Phase 102); next is Phase 101 Cleanup
+Phase: 101 of 94-103 (Cleanup) — executed, verification passed
+Plan: 1 of 1 done (101-01: unused ns:IsOverlayArtShown removed, overlay colour check unified as ns:IsValidOverlayColor, potion family tiles use PlaceSuggestedKeyTile, preview drain sets its range once, PlaceOverlayTiles gated to the overlay sections, stale Core.lua comment fixed)
+Status: Phases 94-100 human_needed (in-game checks deferred to Phase 102); Phase 101 passed; next is Phase 102 Testing Pass
+Phase 101 note: planned and executed autonomously with the user AFK. Carried items not fixed, with reasons in 101-RESEARCH.md: potion item-data events stay registered on retail (Phase 100 meta tooltips need them); Phase 99 repeated Suggested code predates the milestone; WaitForMetaItemData re-hover reset (Phase 100 IN-01) is a behaviour change, check in Phase 102; Phase 97 stack frame reuse after a container move is unreachable and would need SetParent. Review IN-02 (shared overlay-section predicate) skipped as a new abstraction
 Phase 100 review: clean at iteration 3; IN-01 (a re-hover does not reset a pending uncached-item refresh, Display.lua WaitForMetaItemData) left open as info for Phase 101
 Phase 100 planning note: planned autonomously with the user AFK. Decision taken on the user's behalf: meta tooltips are built by hand (header, one-liner, Blizzard's body appended from C_TooltipInfo fail-safe, then TBT's ID lines via a shared ns:AddSpellIDLines), since no API places a header above a SetSpellByID/SetItemByID body. UI-SPEC gate skipped (CONTEXT fixes the look; earlier UI phases had none)
 Phase 99 note: planned and executed autonomously with the user AFK. Decisions taken on the user's behalf: a lead time longer than Duration disables Save (not clamped; limit is lead > duration); permanent (duration 0) class-buff reminders get no Edit entry; "already tracked" for Suggested includes Not Displayed; a pre-phase user reminder edited and saved stores the shown default. 7 in-game checks deferred to Phase 102 (99-VERIFICATION.md)

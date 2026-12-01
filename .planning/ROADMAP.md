@@ -497,7 +497,7 @@ Plans:
 **Plans**: 1 plan
 
 Plans:
-- [ ] 101-01-PLAN.md — dead overlay function removed, colour check and potion tiles unified, preview range dirty-checked, stylua/eol/node checks/deploy
+- [x] 101-01-PLAN.md — dead overlay function removed, colour check and potion tiles unified, preview range dirty-checked, stylua/eol/node checks/deploy
 
 ### Phase 102: Testing Pass
 **Goal**: The user confirms the milestone in game on both clients
