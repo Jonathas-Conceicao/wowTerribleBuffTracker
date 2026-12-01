@@ -2191,6 +2191,385 @@ local function NotOverlayField(_, ctx)
 	return ctx.kind ~= ns.KIND.USER_OVERLAY
 end
 
+-- Phase 95 (PROC-04): the visible() hook of the five overlay appearance fields. An overlay is
+-- created with defaults (Phase 94's add dialog stays the Spell ID box and its note) and shaped
+-- through Edit, so these fields exist only for an overlay in edit mode. Every other kind's dialog
+-- and an overlay add are unchanged. Declared above TRACKER_FIELDS (hazard paragraph above).
+local function OverlayEditField(_, ctx)
+	return ctx.kind == ns.KIND.USER_OVERLAY and ctx.mode == "edit"
+end
+
+-- The enabled() hook of the Spell ID box: greyed for a bag item (NotItemField's rule) and for an
+-- overlay in edit mode. The overlay key embeds the spell, so the ID is shown and never rewritten;
+-- greyed also skips its validate, which would otherwise refuse "Already an overlay for this spell"
+-- for the overlay's own key.
+local function NotItemOrOverlayEditField(_, ctx)
+	if ctx.kind == ns.KIND.META_ITEM then
+		return false
+	end
+	return not (ctx.kind == ns.KIND.USER_OVERLAY and ctx.mode == "edit")
+end
+
+local function ValidOverlayColor(c)
+	if type(c) ~= "table" then
+		return false
+	end
+	local r, g, b = c.r, c.g, c.b
+	if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
+		return false
+	end
+	return r >= 0 and r <= 1 and g >= 0 and g <= 1 and b >= 0 and b <= 1
+end
+
+local function CopyOverlayColor(c)
+	return { r = c.r, g = c.g, b = c.b }
+end
+
+-- The art row's default colour, white when it has none; the swatch shows it while the colour is unset.
+local function OverlayArtDefaultColor(artID)
+	for _, row in ipairs(ns.OVERLAY_ART) do
+		if row.id == artID then
+			local d = row.defaultColor
+			if d then
+				return d.r, d.g, d.b
+			end
+		end
+	end
+	return 1, 1, 1
+end
+
+-- One radio-dropdown appearance field. The state keeps original (the saved raw value), value (what
+-- the control shows) and touched (the user changed it): read returns the saved value untouched, so
+-- nothing the user did not touch is ever rewritten. displayOf(entry) is the shown value for a saved
+-- entry (accessor-resolved default); storedOf maps a shown value to what is saved (nil clears).
+local function MakeOverlayChoiceField(id, entryKey, labelText, choices, displayOf, storedOf, noteText)
+	return {
+		id = id,
+		entryKey = entryKey,
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText(labelText)
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local dropdown = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+			dropdown:SetSize(180, 22)
+			dropdown:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 18)
+
+			local state = { dropdown = dropdown, label = label, touched = false }
+			-- Built once here, not inside the menu generator.
+			local function IsSelected(value)
+				return state.value == value
+			end
+			local function SetSelected(value)
+				state.value = value
+				state.touched = true
+				onChange()
+			end
+			SetupRadioMenu(dropdown, choices, IsSelected, SetSelected)
+
+			if noteText then
+				local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				note:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 44)
+				note:SetWidth(228)
+				note:SetJustifyH("LEFT")
+				note:SetJustifyV("TOP")
+				note:SetWordWrap(true)
+				note:SetText(noteText)
+				return state, y - 74
+			end
+			return state, y - 46
+		end,
+		reset = function(state)
+			state.original = nil
+			state.value = displayOf(nil)
+			state.touched = false
+			state.dropdown:GenerateMenu()
+		end,
+		prefill = function(state, entry)
+			state.original = entry[entryKey]
+			state.value = displayOf(entry)
+			state.touched = false
+			state.dropdown:GenerateMenu()
+		end,
+		read = function(state)
+			if state.touched then
+				return storedOf(state.value)
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
+local OVERLAY_ART_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_ART) do
+	OVERLAY_ART_CHOICES[#OVERLAY_ART_CHOICES + 1] = { text = row.label, value = row.id }
+end
+local OVERLAY_POSITION_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_POSITIONS) do
+	OVERLAY_POSITION_CHOICES[#OVERLAY_POSITION_CHOICES + 1] = { text = row.label, value = row.key }
+end
+local OVERLAY_INDICATOR_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_INDICATORS) do
+	OVERLAY_INDICATOR_CHOICES[#OVERLAY_INDICATOR_CHOICES + 1] = { text = row.label, value = row.key }
+end
+
+local function OverlayIdentity(v)
+	return v
+end
+
+-- The Colour field: a Blizzard colour swatch opening Blizzard's ColorPickerFrame, plus Reset to the
+-- art's default (value nil, touched). Built by a function so the picker plumbing stays out of the list.
+local function MakeOverlayColorField()
+	return {
+		id = "overlayColor",
+		entryKey = "color",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange, dialog)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText("Colour:")
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local state = {
+				label = label,
+				touched = false,
+				pickerGen = 0,
+				pickerOpen = false,
+				artState = dialog.GetFieldState("overlayArt"),
+			}
+
+			-- Capability fallback: a plain button with a colour texture when the template is missing.
+			local ok, swatch = pcall(CreateFrame, "Button", nil, row, "ColorSwatchTemplate")
+			if not ok or not swatch then
+				swatch = CreateFrame("Button", nil, row)
+				swatch:SetSize(16, 16)
+				state.swatchTex = swatch:CreateTexture(nil, "ARTWORK")
+				state.swatchTex:SetAllPoints()
+			end
+			swatch:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 20)
+			state.swatch = swatch
+
+			local function ShownRGB()
+				local v = state.value
+				if v then
+					return v.r, v.g, v.b
+				end
+				return OverlayArtDefaultColor(state.artState and state.artState.value)
+			end
+			local function DrawSwatch()
+				local r, g, b = ShownRGB()
+				state.shownR, state.shownG, state.shownB = r, g, b
+				if state.swatchTex then
+					state.swatchTex:SetColorTexture(r, g, b)
+				else
+					swatch:SetColorRGB(r, g, b)
+				end
+			end
+			state.DrawSwatch = DrawSwatch
+			state.ShownRGB = ShownRGB
+
+			-- Bumping the generation invalidates every callback of an earlier picker; a picker this
+			-- dialog opened is hidden so it cannot linger over a closed or re-opened dialog.
+			function state.ClosePicker()
+				state.pickerGen = state.pickerGen + 1
+				if state.pickerOpen and ColorPickerFrame and ColorPickerFrame:IsShown() then
+					ColorPickerFrame:Hide()
+				end
+				state.pickerOpen = false
+			end
+
+			local canPick = ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow
+			if not canPick then
+				swatch:Disable()
+			end
+			swatch:SetScript("OnClick", function()
+				if not (ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow) then
+					return
+				end
+				local r, g, b = ShownRGB()
+				local priorValue, priorTouched = state.value, state.touched
+				state.pickerGen = state.pickerGen + 1
+				local gen = state.pickerGen
+				state.pickerOpen = true
+				local function Live()
+					return gen == state.pickerGen and dialog:IsShown()
+				end
+				ColorPickerFrame:SetupColorPickerAndShow({
+					r = r,
+					g = g,
+					b = b,
+					hasOpacity = false,
+					swatchFunc = function()
+						if not Live() then
+							return
+						end
+						local nr, ng, nb = ColorPickerFrame:GetColorRGB()
+						-- The picker reports its own opening colour while it sets up; that is not
+						-- a choice, and must not mark the colour touched.
+						if math.abs(nr - r) < 0.0001 and math.abs(ng - g) < 0.0001 and math.abs(nb - b) < 0.0001 then
+							return
+						end
+						state.value = { r = nr, g = ng, b = nb }
+						state.touched = true
+						DrawSwatch()
+						onChange()
+					end,
+					cancelFunc = function()
+						if not Live() then
+							return
+						end
+						state.value, state.touched = priorValue, priorTouched
+						DrawSwatch()
+						onChange()
+					end,
+				})
+			end)
+
+			local resetBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+			resetBtn:SetSize(60, 22)
+			resetBtn:SetPoint("TOPLEFT", row, "TOPLEFT", 44, y - 17)
+			resetBtn:SetText("Reset")
+			resetBtn:SetScript("OnClick", function()
+				state.value = nil
+				state.touched = true
+				DrawSwatch()
+				onChange()
+			end)
+
+			return state, y - 46
+		end,
+		reset = function(state)
+			state.ClosePicker()
+			state.original = nil
+			state.value = nil
+			state.touched = false
+			state.DrawSwatch()
+		end,
+		prefill = function(state, entry)
+			state.ClosePicker()
+			-- Copied field by field, never aliased: editing the dialog cannot mutate the saved entry.
+			local saved = entry.color
+			if ValidOverlayColor(saved) then
+				state.original = CopyOverlayColor(saved)
+				state.value = CopyOverlayColor(saved)
+			else
+				state.original = nil
+				state.value = nil
+			end
+			state.touched = false
+			state.DrawSwatch()
+		end,
+		update = function(state)
+			-- The swatch follows the art's default colour while the colour is unset. Compare before
+			-- writing: this runs on every RefreshState.
+			if not state.ShownRGB then
+				return
+			end
+			local r, g, b = state.ShownRGB()
+			if r ~= state.shownR or g ~= state.shownG or b ~= state.shownB then
+				state.DrawSwatch()
+			end
+		end,
+		read = function(state)
+			local v
+			if state.touched then
+				v = state.value
+			else
+				v = state.original
+			end
+			if v then
+				return CopyOverlayColor(v)
+			end
+			return nil
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
+-- The Size field: Blizzard's minimal slider with steppers, 50% to 200% in 5% steps (100% is
+-- Blizzard's size). Built by a function like the Colour field.
+local function MakeOverlayScaleField()
+	local minPct = math.floor(ns.OVERLAY_SCALE_MIN * 100 + 0.5)
+	local maxPct = math.floor(ns.OVERLAY_SCALE_MAX * 100 + 0.5)
+	local steps = (maxPct - minPct) / 5
+	local function Percent(v)
+		if FormatPercentage then
+			return FormatPercentage(v / 100)
+		end
+		return string.format("%d%%", v)
+	end
+	local formatters
+	if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+		formatters = { [MinimalSliderWithSteppersMixin.Label.Right] = Percent }
+	end
+	local function InitSlider(state, scale)
+		if not state.slider then
+			return
+		end
+		-- Init's own SetValue can fire a previous Init's callback; the guard keeps it from touching.
+		state.initializing = true
+		state.slider:Init(math.floor(scale * 100 + 0.5), minPct, maxPct, steps, formatters)
+		state.initializing = false
+	end
+	return {
+		id = "overlayScale",
+		entryKey = "scale",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText("Size:")
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local state = { label = label, touched = false, value = ns.OVERLAY_DEFAULT_SCALE }
+			local ok, slider = pcall(CreateFrame, "Frame", nil, row, "MinimalSliderWithSteppersTemplate")
+			if ok and slider and slider.Init then
+				slider:SetSize(190, 40)
+				slider:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 14)
+				slider:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, v)
+					if state.initializing then
+						return
+					end
+					state.value = math.floor(v + 0.5) / 100
+					state.touched = true
+					onChange()
+				end, slider)
+				state.slider = slider
+				InitSlider(state, ns.OVERLAY_DEFAULT_SCALE)
+			end
+			return state, y - 58
+		end,
+		reset = function(state)
+			state.original = nil
+			state.value = ns.OVERLAY_DEFAULT_SCALE
+			state.touched = false
+			InitSlider(state, state.value)
+		end,
+		prefill = function(state, entry)
+			state.original = entry.scale
+			state.value = ns:OverlayScale(entry)
+			state.touched = false
+			InitSlider(state, state.value)
+		end,
+		read = function(state)
+			if state.touched then
+				return state.value
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
 local TRACKER_FIELDS = {
 	{
 		id = "spellPreview",
@@ -2346,8 +2725,9 @@ local TRACKER_FIELDS = {
 		id = "spellID",
 		entryKey = "spellID",
 		tab = "general",
-		-- Phase 76: greyed (empty) for a bag item, which has no spell ID.
-		enabled = NotItemField,
+		-- Phase 76: greyed (empty) for a bag item, which has no spell ID. Phase 95: also greyed for
+		-- an overlay in edit mode, whose key embeds the spell.
+		enabled = NotItemOrOverlayEditField,
 		build = function(row, y, onChange, dialog)
 			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			label:SetText("Spell ID:")
@@ -2577,6 +2957,31 @@ local TRACKER_FIELDS = {
 			return true
 		end,
 	},
+	-- Phase 95 (PROC-04/05): the overlay appearance fields, visible for an overlay in edit mode only.
+	MakeOverlayChoiceField("overlayArt", "art", "Art:", OVERLAY_ART_CHOICES, function(entry)
+		return ns:OverlayArt(entry).id
+	end, OverlayIdentity),
+	MakeOverlayColorField(),
+	MakeOverlayScaleField(),
+	MakeOverlayChoiceField("overlayPosition", "position", "Position:", OVERLAY_POSITION_CHOICES, function(entry)
+		return ns:OverlayPosition(entry)
+	end, OverlayIdentity),
+	MakeOverlayChoiceField(
+		"overlayIndicator",
+		"indicator",
+		"Duration indicator:",
+		OVERLAY_INDICATOR_CHOICES,
+		function(entry)
+			return ns:OverlayIndicator(entry) or "none"
+		end,
+		function(value)
+			if value == "none" then
+				return nil
+			end
+			return value
+		end,
+		"Needs a timed aura. Drains over the time left."
+	),
 	{
 		id = "coverAllRanks",
 		entryKey = "coverAllRanks",
