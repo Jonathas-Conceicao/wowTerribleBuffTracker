@@ -1748,7 +1748,7 @@ local function PotionMinLevel(itemID, allowLoad)
 	if cached ~= nil then
 		return cached
 	end
-	if not allowLoad then
+	if not allowLoad or not C_Item.GetItemInfo then
 		return nil
 	end
 	local _, _, _, _, minLevel = C_Item.GetItemInfo(itemID)
@@ -2396,9 +2396,12 @@ function MetaItemPotionFamilyProviderMixin:OnTrigger(event, unit, _, spellID)
 		return nil
 	end
 
+	-- Compare use-spells, not item IDs: two potions of a family may share one spell, and
+	-- the spell map keeps only one of them.
 	local key = potionItemFamilyKey[itemID]
 	local tracked = ns.db and ns.db.trackedBuffs
-	if key and tracked and tracked[key] and potionFamilyBest[key] == itemID then
+	local shown = key and potionFamilyBest[key]
+	if tracked and tracked[key] and shown and potionItemUseSpell[shown] == spellID then
 		local current = itemTrackedCounts[key]
 		if current ~= nil then
 			itemTrackedCounts[key] = math.max(0, current - 1)
@@ -2406,7 +2409,7 @@ function MetaItemPotionFamilyProviderMixin:OnTrigger(event, unit, _, spellID)
 			if itemTrackedCounts[key] == 0 then
 				local level = PotionPlayerLevel()
 				if level then
-					PickPotionFamily(potionFamilyDefByKey[key], level, false, itemID)
+					PickPotionFamily(potionFamilyDefByKey[key], level, false, shown)
 				end
 			end
 		end
