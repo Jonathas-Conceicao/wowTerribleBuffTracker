@@ -410,8 +410,9 @@ end
 
 -- Appends Blizzard's own tooltip body for a spell or item, skipping its first (name) line. getter is
 -- C_TooltipInfo.GetSpellByID or GetItemByID, or nil where the client has no such API. Returns true
--- when the client supplied the data, false when nothing was appended (no API, an error, no lines).
--- A line whose text is secret or not a string is skipped, never compared or joined.
+-- only when at least one body line was added; false for no API, an error, a name-only answer, or
+-- every line skipped. A line whose text is secret or not a string is skipped, never compared or
+-- joined.
 local function AppendBlizzardBody(getter, id)
 	if type(getter) ~= "function" then
 		return false
@@ -424,6 +425,7 @@ local function AppendBlizzardBody(getter, id)
 	-- AddLineDataText does. Line processors (money frames, socket textures, recolouring) are not
 	-- replayed; the sell-price line is dropped because without its money frame it is a bare label.
 	local sellPriceType = Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice
+	local appended = 0
 	for i = 2, #data.lines do
 		local line = data.lines[i]
 		-- Read without an `and`/`or` test: a boolean test on a secret value throws before the
@@ -451,9 +453,10 @@ local function AppendBlizzardBody(getter, id)
 			else
 				GameTooltip:AddLine(left, lr, lg, lb, wrap, offset)
 			end
+			appended = appended + 1
 		end
 	end
-	return true
+	return appended > 0
 end
 
 -- Phase 100 review WR-02: the spell body when C_TooltipInfo gave nothing (missing API or a failed
