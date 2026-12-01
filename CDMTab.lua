@@ -264,7 +264,7 @@ end
 -- the drop handler and the listing, which all call them (a file-local declared below its caller
 -- is nil at runtime). One scratch list, wiped and refilled for each listing and each renumber,
 -- and one file-scope comparator, so neither path builds a table or a closure. Every overlay key
--- is a "userOverlay:<id>" string, so the key compare is a stable tiebreak.
+-- is a "userOverlay:<id>" or "metaOverlay:<id>" string, so the key compare is a stable tiebreak.
 local overlayKeyScratch = {}
 
 local function OverlayLayoutOrderLess(a, b)
@@ -363,12 +363,13 @@ local function CreateIconFrame(parent)
 		-- tracks it, says so. A second overlay matching a CDM entry another overlay already
 		-- claimed reads as untracked too (first match wins in ProcOverlays.lua); only for that
 		-- overlay does the grey line name the case, rather than leave "add it there" as the only
-		-- advice.
+		-- advice. A Suggested proc tile (Phase 96) shows the spell alone: those lines describe a
+		-- placed overlay's resolve, and an unplaced key is never resolved, so they would always show.
 		if ns:IsOverlayKey(self.spellID) then
 			ns:ShowBuffTooltip(self, { spellID = ns:OverlayKeySpellID(self.spellID) }, {
 				showSpellID = true,
 			})
-			if not ns:IsOverlayTrackedByCDM(self.spellID) then
+			if self.sectionName ~= "suggested" and not ns:IsOverlayTrackedByCDM(self.spellID) then
 				GameTooltip:AddLine("Not tracked by the Cooldown Manager — add it there", RED_FONT_COLOR:GetRGB())
 				if ns:IsOverlayShadowedInCDM(self.spellID) then
 					GameTooltip:AddLine(
@@ -471,6 +472,19 @@ local function CreateIconFrame(parent)
 	f:SetScript("OnMouseUp", function(self, button, upInside)
 		if button == "RightButton" and upInside then
 			local sectionName = self.sectionName
+			-- Phase 96 (PROC-08): a Suggested Forever proc tile offers "Add to Overlays" only (no
+			-- Remove, D-08; the tracker Suggested menu likewise never offers Not Displayed). The
+			-- button acts on the key captured when the menu opened, never on self.spellID (pooled).
+			if sectionName == "suggested" and ns:IsOverlayKey(self.spellID) then
+				MenuUtil.CreateContextMenu(self, function(_owner, rootDescription)
+					local overlayKey = self.spellID
+					rootDescription:CreateButton("Add to Overlays", function()
+						ns:AddSuggestedOverlay(overlayKey, ns.OVERLAY_SECTION_KEY)
+						RefreshAfterOverlayChange()
+					end)
+				end)
+				return
+			end
 			if sectionName == "suggested" then
 				-- D-08: Special menu for suggested items — one Add to <container> per registry
 				-- def, no Remove.
@@ -889,6 +903,31 @@ local function CommitOverlayDrop(key, originalSection, result)
 	PlaySound(SOUNDKIT.UI_CURSOR_DROP_OBJECT)
 end
 
+-- Phase 96 (PROC-08): a Suggested Forever proc dropped on Overlays or Not Displayed is placed as a
+-- metaOverlay at the drop position. Any other result (the delete zone, Suggested, a tracker section,
+-- nowhere) cancels: a Suggested tile is a catalogue entry, never a record to delete. Declared above
+-- EndDrag's assignment, its only caller (the upvalue-order trap).
+local function CommitSuggestedOverlayDrop(key, result)
+	if result ~= ns.OVERLAY_SECTION_KEY and result ~= "hidden" then
+		return
+	end
+	-- Same order as CommitOverlayDrop: read the drop index from the tiles, renumber the target
+	-- 1..N so the index is exact, then place and set the order.
+	local dropOrder = GetDropLayoutOrder(result)
+	if dropOrder then
+		RenumberOverlaySection(result)
+	end
+	if not ns:AddSuggestedOverlay(key, result) then
+		return
+	end
+	if dropOrder then
+		ns:SetOverlayLayoutOrder(key, dropOrder)
+		RenumberOverlaySection(result)
+	end
+	RefreshAfterOverlayChange()
+	PlaySound(SOUNDKIT.UI_CURSOR_DROP_OBJECT)
+end
+
 EndDrag = function(commit)
 	if not tbtDragState.active then
 		return
@@ -913,8 +952,13 @@ EndDrag = function(commit)
 		-- wiped before the refresh, as on every other committed drop.
 		if ns:IsOverlayKey(tbtDragState.spellID) then
 			local overlayKey, originalSection = tbtDragState.spellID, tbtDragState.originalSection
+			local fromSuggested = tbtDragState.isFromSuggested
 			wipe(tbtDragState)
-			CommitOverlayDrop(overlayKey, originalSection, result)
+			if fromSuggested then
+				CommitSuggestedOverlayDrop(overlayKey, result)
+			else
+				CommitOverlayDrop(overlayKey, originalSection, result)
+			end
 			return
 		end
 		if result == "delete" then
@@ -1085,14 +1129,16 @@ function ns:UpdateScrollChildHeight()
 	ns.tbtScrollChild:SetHeight(total)
 end
 
--- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4). The key is stored opaquely in item.spellID, which every shared
--- handler (drag, tooltip, right-click) reads. Pooled frames must lose a previous tile's grey and
--- count, so both are cleared here.
+-- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4) and the
+-- Forever proc tiles (Overlays tab, Phase 96). The key is stored opaquely in item.spellID, which
+-- every shared handler (drag, tooltip, right-click) reads. An overlay key has no display info, so
+-- its icon falls back to the proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other
+-- key). Pooled frames must lose a previous tile's grey and count, so both are cleared here.
 local function PlaceSuggestedKeyTile(section, key, slot)
 	local item = section.itemPool:Acquire()
 	local info = ns:GetDisplayInfoForKey(key)
 	item.spellID = key
-	item.Icon:SetTexture((info and info.icon) or 134400)
+	item.Icon:SetTexture((info and info.icon) or ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
 	item.Icon:SetDesaturated(false)
 	item.chargeCount:Hide()
 	item.sectionName = "suggested"
@@ -1173,9 +1219,15 @@ function ns:RefreshTBTSections()
 			-- they occupy the reserved slots and are built once in ns:BuildAllSections, so they
 			-- stay put under either tab, which is what the user asked for.
 			if def.key == "suggested" and ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY then
-				-- Phase 94 (PROC-01/PROC-10): no catalogue tiles under the Overlays tab on either
-				-- client yet; Suggested holds the + square alone (Phase 96 adds Forever procs).
-				-- Checked first, so the Reminders branch below never fills it with class buffs.
+				-- Phase 96 (PROC-08): Forever class procs not yet placed, the player's class only.
+				-- ns:ProcSuggestionKeys returns an empty list on retail, so Suggested holds the +
+				-- square alone there (PROC-10 unchanged). Checked first, so the Reminders branch
+				-- below never fills it with class buffs.
+				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
+				for _, key in ipairs(ns:ProcSuggestionKeys()) do
+					suggestedSlot = suggestedSlot + 1
+					PlaceSuggestedKeyTile(section, key, suggestedSlot)
+				end
 			elseif ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY or def.key == ns.OVERLAY_SECTION_KEY then
 				-- The Overlays section and Not Displayed under the Overlays tab list ns.db.overlays
 				-- only: the trackedBuffs loop below never runs under this tab, and this never runs
