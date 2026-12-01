@@ -320,8 +320,10 @@ local function InfoMatches(info, spellID)
 	then
 		return true
 	end
+	-- ns:CanReadTable (BuffEngine.lua): a restricted table type-checks as a table but throws when
+	-- indexed or measured, so it is skipped like a secret.
 	local linked = info.linkedSpellIDs
-	if linked ~= nil and not issecretvalue(linked) and type(linked) == "table" then
+	if not issecretvalue(linked) and ns:CanReadTable(linked) then
 		for i = 1, #linked do
 			if SpellFieldMatches(linked[i], spellID) then
 				return true
@@ -369,8 +371,10 @@ function ns:ResolveOverlayCooldownIDs()
 					local cooldownID = item.cooldownID
 					if cooldownID ~= nil and not issecretvalue(cooldownID) and not seenCooldownIDs[cooldownID] then
 						seenCooldownIDs[cooldownID] = true
+						-- Guarded like MergeMode.lua's read of the same API: the combat-readable
+						-- proof is Forever-only, so an inaccessible table is skipped, never indexed.
 						local ok, info = pcall(getInfo, cooldownID)
-						if ok and type(info) == "table" then
+						if ok and ns:CanReadTable(info) then
 							for key, entry in pairs(overlays) do
 								-- First match wins when two overlays name the same CDM item: an item
 								-- drives one overlay, and the other reads as not tracked on its tile.
