@@ -400,7 +400,8 @@ local PREVIEW_LOOP = 6
 -- cachedByKey: the last auraDataCached table reference; instanceByKey / expByKey: the last
 -- auraInstanceID / expirationTime read while NOT secret (never a secret value); drainActive: keys
 -- whose shade is drawing; rangeByKey: the auraDataCached table the shade's min/max was last set
--- from (nil: set it on the next tick).
+-- from (nil: set it on the next tick); shadeFailed: keys whose range setter rejected the expiration,
+-- shade off until the next show.
 local itemByKey = {}
 local itemIDByKey = {}
 local startByKey = {}
@@ -408,6 +409,7 @@ local cachedByKey = {}
 local instanceByKey = {}
 local expByKey = {}
 local rangeByKey = {}
+local shadeFailed = {}
 local drainActive = {}
 local previouslyPresent = {}
 local drainCount = 0
@@ -445,6 +447,7 @@ end
 -- If Phase 102 shows the mirrored half draining over the wrong region, the documented fallback is to
 -- hide the shade on the flipped half only.
 local function ApplyShade(frame, indicator)
+	frame.shadeWanted = indicator ~= nil
 	if not indicator then
 		if frame.shade then
 			frame.shade:Hide()
@@ -532,18 +535,25 @@ local function DrainTick(_, elapsed)
 							-- under pcall and a rejection hides the shade for this show.
 							local apply = rangeByKey[key] ~= cached
 							rangeByKey[key] = cached
+							-- "Drain wanted" is the frame's shadeWanted flag, not the shade's
+							-- visibility, so a no-duration read hides it for this read only and a
+							-- later valid read (or the preview) shows it again.
 							for i = 1, 2 do
 								local frame = slots[i]
-								local shade = frame and frame.shade
-								if shade and shade:IsShown() then
-									if noDuration then
-										shade:Hide()
-									elseif
+								local shade = frame and frame.shadeWanted and frame.shade
+								if shade then
+									if
 										apply
+										and not noDuration
+										and not shadeFailed[key]
 										and not pcall(shade.SetMinMaxValues, shade, startByKey[key], expiration)
 									then
+										shadeFailed[key] = true
+									end
+									if noDuration or shadeFailed[key] then
 										shade:Hide()
 									else
+										shade:Show()
 										shade:SetValue(now)
 									end
 								end
@@ -554,8 +564,9 @@ local function DrainTick(_, elapsed)
 			elseif previewing and not presentNow[key] then
 				for i = 1, 2 do
 					local frame = slots[i]
-					local shade = frame and frame.shade
-					if shade and shade:IsShown() then
+					local shade = frame and frame.shadeWanted and frame.shade
+					if shade then
+						shade:Show()
 						shade:SetMinMaxValues(0, PREVIEW_LOOP)
 						shade:SetValue((now - previewStart) % PREVIEW_LOOP)
 					end
@@ -626,21 +637,27 @@ function ns:ShowOverlayArt(key, silent)
 				end
 			end
 			frame:Show()
-		elseif frame and frame:IsShown() then
-			if frame.pulse then
-				frame.pulse:Stop()
+		elseif frame then
+			-- The unused half of a simple position: the drain leaves it alone.
+			frame.shadeWanted = false
+			if frame:IsShown() then
+				if frame.pulse then
+					frame.pulse:Stop()
+				end
+				if frame.animOut then
+					frame.animOut:Stop()
+				end
+				if frame.shade then
+					frame.shade:Hide()
+				end
+				frame:Hide()
 			end
-			if frame.animOut then
-				frame.animOut:Stop()
-			end
-			if frame.shade then
-				frame.shade:Hide()
-			end
-			frame:Hide()
 		end
 	end
-	-- ApplyShade reset the range; the next drain tick sets it again.
+	-- ApplyShade reset the range; the next drain tick sets it again. A new show retries a range the
+	-- last one rejected.
 	rangeByKey[key] = nil
+	shadeFailed[key] = nil
 	SetDrainActive(key, indicator ~= nil)
 	if not shownKeys[key] then
 		shownKeys[key] = true
@@ -946,6 +963,7 @@ local function PollTick(_, elapsed)
 			instanceByKey[key] = nil
 			expByKey[key] = nil
 			rangeByKey[key] = nil
+			shadeFailed[key] = nil
 		end
 	end
 	for key in pairs(previouslyPresent) do
@@ -957,6 +975,7 @@ local function PollTick(_, elapsed)
 			instanceByKey[key] = nil
 			expByKey[key] = nil
 			rangeByKey[key] = nil
+			shadeFailed[key] = nil
 		end
 	end
 	wipe(previouslyPresent)
@@ -1107,6 +1126,7 @@ function ns:RemoveOverlay(key)
 	instanceByKey[key] = nil
 	expByKey[key] = nil
 	rangeByKey[key] = nil
+	shadeFailed[key] = nil
 	previouslyPresent[key] = nil
 	overlays[key] = nil
 	overlayCDMTracked[key] = nil
