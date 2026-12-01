@@ -464,9 +464,9 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   3. A meta reminder deleted and dragged again from Suggested starts from the default lead time
   4. The Reminders tab's Suggested section hides a class-buff reminder that is already tracked, and deleting that reminder brings its tile back
 **Plans**: 3 plans in 2 waves
-- [ ] 99-01-PLAN.md — engine: ns:DefaultReminderLead, per-entry leadTime in ns:ReminderInLead, lead-only edit path for class-buff reminders
-- [ ] 99-02-PLAN.md — Reminders-tab Suggested hides class-buff reminders already tracked
-- [ ] 99-03-PLAN.md — dialog: Lead time box under Duration with default pre-fill, class-buff reminder lead-only edit mode
+- [x] 99-01-PLAN.md — engine: ns:DefaultReminderLead, per-entry leadTime in ns:ReminderInLead, lead-only edit path for class-buff reminders
+- [x] 99-02-PLAN.md — Reminders-tab Suggested hides class-buff reminders already tracked
+- [x] 99-03-PLAN.md — dialog: Lead time box under Duration with default pre-fill, class-buff reminder lead-only edit mode
 **UI hint**: yes
 
 ### Phase 100: Meta Tracker Identity
@@ -594,7 +594,7 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
 | 96. Forever Suggested Procs | v0.6.0 | 4/4 | Executed (human_needed) | 2026-11-30 |
 | 97. Forever Stack Counter | v0.6.0 | 1/1 | Executed (human_needed) | 2026-11-30 |
 | 98. Forever Potion Meta-Trackers | v0.6.0 | 2/2 | Executed (human_needed) | 2026-12-01 |
-| 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 0/TBD | Not started | - |
+| 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 3/3 | Executed (human_needed) | 2026-12-01 |
 | 100. Meta Tracker Identity | v0.6.0 | 0/TBD | Not started | - |
 | 101. Cleanup | v0.6.0 | 0/TBD | Not started | - |
 | 102. Testing Pass | v0.6.0 | — | Not started (testing pass) | - |
