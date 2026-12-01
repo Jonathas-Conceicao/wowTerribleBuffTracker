@@ -478,7 +478,11 @@ feature phases, then Cleanup, then the user's in-game pass, then Release Review 
   2. The on-screen display shows no banner
   3. Every meta tracker's tooltip (Lust on retail, Trinket, Pot, the new potions, bag-item trackers, class-buff reminders, suggested overlays) opens with `TBT Meta Tracker: <name>` and one short line saying what it tracks, followed by the info it shows today
   4. A user-created tracker's tooltip is unchanged
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [ ] 100-01-PLAN.md — kind-based meta predicate, shared meta tooltip helper (header, one-liner, fail-safe Blizzard body), static check script
+- [ ] 100-02-PLAN.md — CDM tab banner per meta tile and tile tooltip routing; META_DESCRIPTIONS folded in
 **UI hint**: yes
 
 ### Phase 101: Cleanup
