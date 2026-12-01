@@ -399,13 +399,15 @@ local PREVIEW_LOOP = 6
 -- only, nothing written on it); itemIDByKey: the cooldownID it was matched under; startByKey: t0;
 -- cachedByKey: the last auraDataCached table reference; instanceByKey / expByKey: the last
 -- auraInstanceID / expirationTime read while NOT secret (never a secret value); drainActive: keys
--- whose shade is drawing.
+-- whose shade is drawing; rangeByKey: the auraDataCached table the shade's min/max was last set
+-- from (nil: set it on the next tick).
 local itemByKey = {}
 local itemIDByKey = {}
 local startByKey = {}
 local cachedByKey = {}
 local instanceByKey = {}
 local expByKey = {}
+local rangeByKey = {}
 local drainActive = {}
 local previouslyPresent = {}
 local drainCount = 0
@@ -524,14 +526,24 @@ local function DrainTick(_, elapsed)
 							if not issecretvalue(expiration) then
 								noDuration = expiration == 0 or expiration <= startByKey[key]
 							end
+							-- The range is set only when the aura table (and so t0 or the
+							-- expiration) changed; each tick only moves the value. A secret
+							-- expiration is proven accepted on Forever only, so the setter runs
+							-- under pcall and a rejection hides the shade for this show.
+							local apply = rangeByKey[key] ~= cached
+							rangeByKey[key] = cached
 							for i = 1, 2 do
 								local frame = slots[i]
 								local shade = frame and frame.shade
 								if shade and shade:IsShown() then
 									if noDuration then
 										shade:Hide()
+									elseif
+										apply
+										and not pcall(shade.SetMinMaxValues, shade, startByKey[key], expiration)
+									then
+										shade:Hide()
 									else
-										shade:SetMinMaxValues(startByKey[key], expiration)
 										shade:SetValue(now)
 									end
 								end
@@ -548,6 +560,7 @@ local function DrainTick(_, elapsed)
 						shade:SetValue((now - previewStart) % PREVIEW_LOOP)
 					end
 				end
+				rangeByKey[key] = nil
 			end
 		end
 	end
@@ -626,6 +639,8 @@ function ns:ShowOverlayArt(key, silent)
 			frame:Hide()
 		end
 	end
+	-- ApplyShade reset the range; the next drain tick sets it again.
+	rangeByKey[key] = nil
 	SetDrainActive(key, indicator ~= nil)
 	if not shownKeys[key] then
 		shownKeys[key] = true
@@ -930,6 +945,7 @@ local function PollTick(_, elapsed)
 			cachedByKey[key] = nil
 			instanceByKey[key] = nil
 			expByKey[key] = nil
+			rangeByKey[key] = nil
 		end
 	end
 	for key in pairs(previouslyPresent) do
@@ -940,6 +956,7 @@ local function PollTick(_, elapsed)
 			cachedByKey[key] = nil
 			instanceByKey[key] = nil
 			expByKey[key] = nil
+			rangeByKey[key] = nil
 		end
 	end
 	wipe(previouslyPresent)
@@ -1089,6 +1106,7 @@ function ns:RemoveOverlay(key)
 	cachedByKey[key] = nil
 	instanceByKey[key] = nil
 	expByKey[key] = nil
+	rangeByKey[key] = nil
 	previouslyPresent[key] = nil
 	overlays[key] = nil
 	overlayCDMTracked[key] = nil
