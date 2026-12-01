@@ -102,6 +102,16 @@ local stackSeen = setmetatable({}, weak)
 -- Sets the stack text from the CDM's cached aura table, or hides it while the item holds no aura
 -- instance. The applications value (secret in combat) is only ever passed to SetText.
 local function UpdateStack(itemFrame, f)
+	-- The stack frame is not a child of the item frame, so it follows the item frame's own
+	-- visibility here: a pool release (Pool_HideAndClearAnchors) or any other Blizzard-side hide
+	-- leaves the aura fields set. Read-only C getter, pcall'd without a closure; an unreadable
+	-- answer falls through to the aura checks.
+	local ok, shown = pcall(itemFrame.IsShown, itemFrame)
+	if ok and not issecretvalue(shown) and shown == false then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
 	local inst = itemFrame.auraInstanceID
 	if not issecretvalue(inst) and inst == nil then
 		f:Hide()
