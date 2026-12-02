@@ -476,7 +476,7 @@ ns.activeTimers = {}
 -- fires roughly once per GCD in combat, while the tracker set only changes on a user edit.
 -- Folding both into one counter would force Display.lua to pay the expensive rebuild at the
 -- cheap counter's rate.
--- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Seven canonical kinds, one table that mints and
+-- Tracker kind scheme (NAME-01/NAME-02, Phase 53). Nine canonical kinds, one table that mints and
 -- parses every saved key -- no other file may write a key literal or a "^prefix:" pattern.
 --
 --   userBuff     -- a user-made buff tracker
@@ -489,6 +489,15 @@ ns.activeTimers = {}
 --                   Trinket/pot and a bag item are told apart by entry.itemID (numeric = bag
 --                   item; nil = trinket/pot), never by the key shape -- all three share metaItem.
 --   userItem     -- reserved for a future custom item tracker; no producer yet.
+--   userOverlay  -- a user-made proc overlay (Phase 94), minted only from typed input in the
+--                   Overlays tab (typed input is always a USER kind; the built-in counterpart is
+--                   metaOverlay, below). Saved in ns.db.overlays, never in ns.db.trackedBuffs, so
+--                   no buff, cooldown or reminder code path ever sees one.
+--   metaOverlay  -- a built-in Forever class proc overlay (Phase 96, PROC-08) from ProcOverlays.lua's
+--                   ProcRow table, minted only by the Overlays tab's Suggested section
+--                   (ns:AddSuggestedOverlay). Saved in ns.db.overlays like userOverlay, with the
+--                   same record shape; its art, position, scale and colour default to its ProcRow
+--                   at read time and are never stamped onto the record.
 --
 -- Every saved key has the shape "<kind>:<id>" -- ns:TrackerKey(kind, id) mints them, and the only
 -- other concatenations are Providers.lua's few sites that prepend the precomputed
@@ -503,6 +512,8 @@ ns.KIND = {
 	META_REMINDER = "metaReminder",
 	META_ITEM = "metaItem",
 	USER_ITEM = "userItem",
+	USER_OVERLAY = "userOverlay",
+	META_OVERLAY = "metaOverlay",
 }
 
 ns.KEY_SEPARATOR = ":"
@@ -528,12 +539,31 @@ function ns:TrackerKey(kind, id)
 	return ns.KEY_PREFIX[kind] .. id
 end
 
--- The three non-numeric meta ids, spelled out once so no caller hardcodes "metaSkill:lust" etc.
+-- The non-numeric meta ids, spelled out once so no caller hardcodes "metaSkill:lust" etc.
+-- Phase 98 (FPOT-01): POT_HEALTH, POT_MANA and POT_REJUV are the Forever potion family keys;
+-- POT_DISCOLORED, HEALTHSTONE and MANA_GEM (Phase 102, user 2026-12-01) are item families of the
+-- same shape. The keys exist on every client; only Providers.lua's Forever block gives them a family.
 ns.META_KEY = {
 	LUST = ns:TrackerKey(ns.KIND.META_SKILL, "lust"),
 	TRINKET = ns:TrackerKey(ns.KIND.META_ITEM, "trinket"),
 	POT = ns:TrackerKey(ns.KIND.META_ITEM, "pot"),
+	POT_HEALTH = ns:TrackerKey(ns.KIND.META_ITEM, "potHealth"),
+	POT_MANA = ns:TrackerKey(ns.KIND.META_ITEM, "potMana"),
+	POT_REJUV = ns:TrackerKey(ns.KIND.META_ITEM, "potRejuv"),
+	POT_DISCOLORED = ns:TrackerKey(ns.KIND.META_ITEM, "potDiscolored"),
+	HEALTHSTONE = ns:TrackerKey(ns.KIND.META_ITEM, "healthstone"),
+	MANA_GEM = ns:TrackerKey(ns.KIND.META_ITEM, "manaGem"),
 }
+
+-- Phase 98 (FPOT-01/FPOT-04): filled by Providers.lua inside its Forever block, so all three stay
+-- empty on retail (data absence, never a client test here: the Forever flag is not assigned yet at
+-- this point of the file load). Declared here so the predicates below can read them.
+-- potionFamilyKeySet: family key -> true. potionFamilyIcon: family key -> the picked rank's icon,
+-- runtime-only (never persisted), read per tick by Display. potionFamilyClass: family key -> the
+-- class file ("MAGE") of a family only that class can make, for the load rule below.
+ns.potionFamilyKeySet = {}
+ns.potionFamilyIcon = {}
+ns.potionFamilyClass = {}
 
 -- The kind a key belongs to, or nil for anything malformed or pre-migration.
 function ns:KeyKind(key)
@@ -559,6 +589,51 @@ function ns:KeyNumericID(key, kind)
 	return id and tonumber(id) or nil
 end
 
+-- Phase 94 (PROC-02/PROC-06): the Overlays tab's one active section. The tab's category string is
+-- also "overlays". Both overlay kinds (USER_OVERLAY and META_OVERLAY) are deliberately absent from
+-- ns:SpellKeySpellID, ns.REMINDER_KINDS and ns.BUFF_LIKE_KINDS: an overlay is not a tracker, and
+-- nothing that classifies trackedBuffs entries may ever match one.
+ns.OVERLAY_SECTION_KEY = "overlays"
+
+-- True for either overlay kind (userOverlay, metaOverlay), false for every other kind and nil.
+function ns:IsOverlayKind(kind)
+	return kind == ns.KIND.USER_OVERLAY or kind == ns.KIND.META_OVERLAY
+end
+
+-- True for a userOverlay:<id> or metaOverlay:<id> key, false for every other key and for anything
+-- malformed. Every overlay path (tiles, drag, menu, tooltip, edit) routes through this, so a meta
+-- overlay behaves as a custom overlay everywhere it is not told apart on purpose.
+function ns:IsOverlayKey(key)
+	return ns:IsOverlayKind(ns:KeyKind(key))
+end
+
+-- True only for a metaOverlay:<id> key (a Forever class proc placed from Suggested, Phase 96).
+function ns:IsMetaOverlayKey(key)
+	return ns:KeyKind(key) == ns.KIND.META_OVERLAY
+end
+
+-- Phase 100 (MTRK-01/02): the four kinds a Suggested section places. A tracker is meta when its
+-- key's kind is in this set, never because its key appears in a list; typed input (the user kinds)
+-- is never meta.
+ns.META_KINDS = {
+	[ns.KIND.META_SKILL] = true,
+	[ns.KIND.META_ITEM] = true,
+	[ns.KIND.META_REMINDER] = true,
+	[ns.KIND.META_OVERLAY] = true,
+}
+
+-- True for a key of any meta kind, false for a user kind, nil or anything malformed. On ns because
+-- Display.lua and CDMTab.lua both call it.
+function ns:IsMetaKey(key)
+	local kind = ns:KeyKind(key)
+	return kind ~= nil and ns.META_KINDS[kind] == true
+end
+
+-- The numeric spell ID an overlay key (either kind) names, or nil.
+function ns:OverlayKeySpellID(key)
+	return ns:KeyNumericID(key, ns.KIND.USER_OVERLAY) or ns:KeyNumericID(key, ns.KIND.META_OVERLAY)
+end
+
 -- The numeric item ID a metaItem key names, or nil for anything else -- including the two
 -- non-numeric metaItem ids, "metaItem:trinket" and "metaItem:pot".
 function ns:ItemKeyItemID(key)
@@ -578,7 +653,8 @@ function ns:SpellKeySpellID(key)
 end
 
 -- True for any entry that renders as a cooldown slot (icon-only, ApplyCooldownSlot) rather than a
--- buff -- a user cooldown, or a bag item with a numeric itemID. Nil-safe.
+-- buff -- a user cooldown, a bag item with a numeric itemID, or (Phase 98) a Forever potion family
+-- meta key (metaItem:potHealth/potMana/potRejuv). Nil-safe.
 function ns:IsCooldownSlotEntry(entry)
 	if not entry then
 		return false
@@ -586,14 +662,35 @@ function ns:IsCooldownSlotEntry(entry)
 	if entry.trackerType == ns.KIND.USER_CD then
 		return true
 	end
-	return entry.trackerType == ns.KIND.META_ITEM and type(entry.itemID) == "number"
+	if entry.trackerType ~= ns.KIND.META_ITEM then
+		return false
+	end
+	return type(entry.itemID) == "number" or ns.potionFamilyKeySet[entry.key] == true
 end
 
 -- True only for a metaItem entry that IS a bag item (a numeric itemID): the item half of
 -- ns:IsCooldownSlotEntry, which is wider only because it also answers true for a user cooldown.
 -- Trinket and Pot have no numeric itemID, so they answer false to both. Nil-safe.
+-- Phase 98: a potion family entry answers false here on purpose (not Editable, no use-spell map).
 function ns:IsBagItemEntry(entry)
 	return entry ~= nil and entry.trackerType == ns.KIND.META_ITEM and type(entry.itemID) == "number"
+end
+
+-- Phase 98 (FPOT-01): true for one of the Forever potion family keys; always false on retail, where
+-- the key set is empty. Nil-safe: a non-string key simply misses.
+function ns:IsPotionFamilyKey(key)
+	return ns.potionFamilyKeySet[key] == true
+end
+
+-- Phase 98: true for a tracked potion family entry (a metaItem entry whose key is a family key).
+function ns:IsPotionFamilyEntry(entry)
+	return entry ~= nil and entry.trackerType == ns.KIND.META_ITEM and ns.potionFamilyKeySet[entry.key] == true
+end
+
+-- Phase 98: the one test for "this slot shows a count from the tracked-count store" -- a bag item
+-- or a potion family entry. Used by Display.lua ApplySlotCount and the CDM tab.
+function ns:HasTrackedItemCount(entry)
+	return ns:IsBagItemEntry(entry) or ns:IsPotionFamilyEntry(entry)
 end
 
 -- The reminder kinds (REM-02, Phase 57.2) and THE reminder test. Every "is this a reminder?"
@@ -648,6 +745,10 @@ function ns:TrackerLoad(key, entry)
 	if key == ns.META_KEY.LUST then
 		return ns.LOAD.ALWAYS
 	end
+	-- A class-only item family (Mana Gems) loads when known: known means this character's class.
+	if ns.potionFamilyClass[key] then
+		return ns.LOAD.KNOWN
+	end
 	local fixed = FIXED_LOAD[entry.trackerType]
 	if fixed then
 		return fixed
@@ -671,6 +772,10 @@ end
 
 local LOAD_REASON_NEVER = "Not loaded: Load is set to Never"
 local LOAD_REASON_UNKNOWN = "Not loaded: this character does not know this spell"
+-- The same words on an unlearned overlay tile (CDMTab.lua), so both tabs explain a grey tile alike.
+ns.LOAD_REASON_UNKNOWN = LOAD_REASON_UNKNOWN
+local LOAD_REASON_CLASS = "Not loaded: this character's class cannot make these"
+local LOAD_REASON_NOT_EQUIPPED = "Not loaded: the item is not equipped"
 local LOAD_REASON_ORPHAN = "Not loaded: no longer offered as a class buff. Remove it"
 
 -- Phase 57.4 review WR-02: a metaReminder whose spell ID has no row in the Providers.lua
@@ -697,14 +802,20 @@ function ns:TrackerLoadReason(key)
 	if ns:TrackerLoad(key, entry) == ns.LOAD.NEVER then
 		return LOAD_REASON_NEVER
 	end
+	if ns.potionFamilyClass[key] then
+		return LOAD_REASON_CLASS
+	end
 	-- SBAG-03: an item-offered row asks no known spell, so it has no "does not know" line and
-	-- ns:SpellLabel is never called for it.
+	-- ns:SpellLabel is never called for it. One that must be equipped (Headmaster's Charge) says so.
 	if
 		entry
 		and entry.trackerType == ns.KIND.META_REMINDER
 		and ns.MetaReminderOfferItem
 		and ns:MetaReminderOfferItem(entry.spellID)
 	then
+		if ns:MetaReminderOfferSlot(entry.spellID) then
+			return LOAD_REASON_NOT_EQUIPPED
+		end
 		return nil
 	end
 	-- Review IN-02: a metaReminder whose row loads on another spell (Blood Pact on Summon Imp)
@@ -717,6 +828,40 @@ function ns:TrackerLoadReason(key)
 		end
 	end
 	return LOAD_REASON_UNKNOWN
+end
+
+-- True for a tracker that is off only because this character does not know its spell: Load is When
+-- known and the cached state says not loaded. Load Never and an orphaned class-buff reminder are
+-- not "unlearned" (the user set the first and must remove the second), so they stay listed when the
+-- CDM's Show Unlearned option is off. Tab-refresh only; one table read and the load resolver.
+function ns:IsTrackerUnlearned(key)
+	if ns:IsTrackerLoaded(key) then
+		return false
+	end
+	local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
+	return entry ~= nil and ns:TrackerLoad(key, entry) == ns.LOAD.KNOWN and not ns:IsOrphanMetaReminder(entry)
+end
+
+-- Blizzard's Show Unlearned option, the cvar its CDM settings menu toggles
+-- (CooldownViewerSettings.lua SetShowUnlearned). A client without the cvar or the API shows
+-- everything, as TBT did before. Read on a tab refresh, a preview start and the cvar's change only.
+local SHOW_UNLEARNED_CVAR = "cooldownViewerShowUnlearned"
+
+function ns:ShowingUnlearned()
+	local getBool = C_CVar and C_CVar.GetCVarBool
+	if type(getBool) ~= "function" then
+		return true
+	end
+	local ok, value = pcall(getBool, SHOW_UNLEARNED_CVAR)
+	if not ok or issecretvalue(value) or value == nil then
+		return true
+	end
+	return value
+end
+
+-- Whether a CVAR_UPDATE payload names that cvar (the client may report it lower-cased).
+function ns:IsShowUnlearnedCVar(name)
+	return not issecretvalue(name) and type(name) == "string" and name:lower() == "cooldownviewershowunlearned"
 end
 
 -- Phase 57.2-05 review WR-01: seconds after a cast during which a READABLE "absent" read of a
@@ -1345,6 +1490,11 @@ function ns:RebuildTrackerLoad()
 			loaded = true
 		elseif rule == ns.LOAD.NEVER then
 			loaded = false
+		elseif ns.potionFamilyClass[key] then
+			-- A class-only item family: known by this character's class, which never changes in
+			-- a session, so no combat hold is needed.
+			local _, classFile = UnitClass("player")
+			loaded = classFile == ns.potionFamilyClass[key]
 		elseif type(entry.spellID) ~= "number" then
 			loaded = true
 		elseif
@@ -1354,8 +1504,19 @@ function ns:RebuildTrackerLoad()
 		then
 			-- SBAG-03: an item-offered row (Well-Rested) asks no known spell, so When known loads it on
 			-- every character, with or without the item; Never and Always were decided above and an
-			-- orphan is never loaded.
-			loaded = true
+			-- orphan is never loaded. A row whose item must be equipped (Headmaster's Charge) is known
+			-- only while it is (user, 2026-12-01; replaces HCHG-03's load-everywhere), with the same
+			-- combat hold as a spell: a weapon swap mid-fight unloads it when combat ends.
+			local slot = ns:MetaReminderOfferSlot(entry.spellID)
+			if slot then
+				loaded = ns:ItemEquippedInSlot(ns:MetaReminderOfferItem(entry.spellID), slot)
+				if not loaded and prev[key] == true and InCombatLockdown() then
+					loaded = true
+					ns.loadRecheckAfterCombat = true
+				end
+			else
+				loaded = true
+			end
 		else
 			-- Phase 57.4: a metaReminder asks its table row's known spell, which is the buff itself
 			-- except for Blood Pact, whose row names Summon Imp (the imp's spell is not in the
@@ -1941,6 +2102,16 @@ TryRegisterEvent(eventFrame, "BAG_UPDATE")
 TryRegisterEvent(eventFrame, "PLAYER_EQUIPMENT_CHANGED")
 TryRegisterEvent(eventFrame, "BAG_UPDATE_DELAYED")
 
+-- Phase 98 (FPOT-01): re-pick the best potion rank on a level change (CHANGED covers level sync,
+-- UP is the real level-up named in CONTEXT; both through the pcall path, a capability check, never
+-- a client check) and when an uncached potion's item data arrives (ITEM_DATA_LOAD_RESULT answers
+-- C_Item.RequestLoadItemDataByID; GET_ITEM_INFO_RECEIVED answers a plain GetItemInfo miss). The
+-- level branch does nothing on retail, where the family table is empty.
+TryRegisterEvent(eventFrame, "PLAYER_LEVEL_CHANGED")
+TryRegisterEvent(eventFrame, "PLAYER_LEVEL_UP")
+TryRegisterEvent(eventFrame, "ITEM_DATA_LOAD_RESULT")
+TryRegisterEvent(eventFrame, "GET_ITEM_INFO_RECEIVED")
+
 -- Phase 57.2 review WR-01: the reminder states' missing edge. C_Secrets.ShouldAurasBeSecret() can
 -- flip with no combat edge and no UNIT_AURA (a keystone starting before the pull, ending out of
 -- combat). Blizzard documents this event as fired before a restriction activates and after one
@@ -1984,6 +2155,17 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 
 		if not ns.db.trackedBuffs then
 			ns.db.trackedBuffs = {}
+		end
+
+		-- Phase 94 (PROC-02): proc overlays live in their own table, seeded idempotently like every
+		-- default here, with no schemaVersion bump (the rule Phase 35.1/CONT-04 used). Record shape:
+		-- [key] = { spellID = <number the user typed>, section = "overlays"|"hidden", layoutOrder = <n> }.
+		-- position and scale are stored-as-nil defaults resolved at read time (ProcOverlays.lua), so
+		-- a record the user made is never rewritten to stamp a default. Records are keyed
+		-- userOverlay:<id> (typed) or metaOverlay:<id> (Phase 96, placed from Suggested), same shape,
+		-- no schemaVersion bump.
+		if not ns.db.overlays then
+			ns.db.overlays = {}
 		end
 
 		if ns.db.tbtVisible == nil then
@@ -2188,6 +2370,29 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		-- a player cast, or an item whose catalogue row has not been rebuilt yet.
 		ns:RefreshTrackedItemCooldowns()
 		ns:MarkCooldownsDirty()
+	elseif event == "PLAYER_LEVEL_CHANGED" or event == "PLAYER_LEVEL_UP" then
+		-- Phase 98 (FPOT-01): the payload level is passed on because UnitLevel("player") may still
+		-- answer the old level inside PLAYER_LEVEL_UP. PLAYER_LEVEL_CHANGED is (oldLevel, newLevel,
+		-- real), PLAYER_LEVEL_UP is (level, ...). ns:RefreshPotionFamilies guards the value.
+		local a, b = ...
+		local level = a
+		if event == "PLAYER_LEVEL_CHANGED" then
+			level = b
+		end
+		ns:RefreshPotionFamilies(level)
+		if ns.POTION_FAMILY_KEYS and ns.POTION_FAMILY_KEYS[1] ~= nil then
+			ns:MarkItemCatalogueDirty()
+		end
+	elseif event == "ITEM_DATA_LOAD_RESULT" or event == "GET_ITEM_INFO_RECEIVED" then
+		-- Phase 98 (FPOT-01): an uncached potion's minLevel just arrived. A failed load (success
+		-- false) never re-picks, which together with the once-per-item request in Providers.lua
+		-- rules out a request/event loop (T-98-04). ns:IsPotionFamilyItem guards itemID and is false
+		-- on retail, so the common non-potion event costs one lookup.
+		local itemID, success = ...
+		if ns:IsPotionFamilyItem(itemID) and not issecretvalue(success) and success == true then
+			ns:RefreshPotionFamilies()
+			ns:MarkItemCatalogueDirty()
+		end
 	elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" then
 		ns:MarkCooldownsDirty()
 	elseif event == "BAG_UPDATE" then
@@ -2228,6 +2433,8 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 			-- does exactly what it did before.
 			local slot = ...
 			if ns.IsMetaReminderOfferSlot and ns:IsMetaReminderOfferSlot(slot) then
+				-- The equipped item decides whether that reminder is loaded.
+				ns:RequestLoadRefresh()
 				ns:MarkItemCatalogueDirty()
 				if ns.reminderItemClickActive then
 					ns:MarkReminderClicksDirty()
@@ -2514,6 +2721,78 @@ end
 -- the wrong one and then wondering why the timer never fires.
 ---------------------------------------------------------------------
 
+-- The Spell ID / Aura spell ID line, the aura secrecy line and the Base / Override spell ID lines
+-- for one spell, added to a tooltip. Shared by the TOOL-01 post-call below (Blizzard spell and aura
+-- tooltips) and by ns:ShowMetaTrackerTooltip, whose hand-built tooltip never runs a post-call. On ns
+-- because Display.lua calls it.
+function ns:AddSpellIDLines(tooltip, id, isAura)
+	-- issecretvalue() FIRST, before any comparison or concatenation — it is safe on nil
+	-- and on secrets, unlike everything below (same rule as BuffEngine.lua's aura read).
+	-- In combat an aura tooltip's id arrives as a SECRET number: type() still reports
+	-- "number", so a type check alone passes and gives false confidence, and the first
+	-- ~= or .. against it throws once execution is tainted by this addon. Observed
+	-- 2026-09-18 hovering a buff in combat.
+	--
+	-- Consequence, and it is a platform limit rather than something to work around: no
+	-- ID line appears for a restricted aura while in combat. Out of combat it shows
+	-- normally, and an aura whose spell is on Blizzard's never-secret allowlist still
+	-- shows even in combat — which is why this gates on the VALUE being secret rather
+	-- than on C_Secrets.ShouldAurasBeSecret(), a blanket combat gate that would
+	-- needlessly suppress the allowlisted case too.
+	if issecretvalue(id) or type(id) ~= "number" then
+		return
+	end
+	tooltip:AddLine((isAura and "Aura spell ID: " or "Spell ID: ") .. id, 0.8, 0.8, 0.8)
+
+	-- The aura secrecy level sits right under the ID line above: one guarded
+	-- API call and a prebuilt string, since this runs on every tooltip in the
+	-- game. An absent API or enum means no line at all, never an error. Every
+	-- TBT tile tooltip whose spell resolves reaches this same post-call through
+	-- SetSpellByID, so ns:ShowBuffTooltip must never add this line again for a
+	-- resolved spell -- only its own unresolved-ID branch does, since this
+	-- post-call never runs there.
+	local secrecyLine = ns:SecrecyLine(ns:SpellAuraSecrecy(id))
+	if secrecyLine then
+		tooltip:AddLine(secrecyLine, 0.8, 0.8, 0.8)
+	end
+
+	-- A spell and aura tooltip agree on this number because tooltipData.id IS the
+	-- spell ID in both cases — one field, not two that coincide. The divergence that
+	-- actually matters for tracking is a spell override: the ID a tooltip shows can
+	-- differ from the base spell, and UNIT_SPELLCAST_SUCCEEDED may report the other
+	-- one. Surface both sides whenever the client says they differ, so a mismatch is
+	-- visible at hover time instead of showing up as a timer that never fires.
+	-- Existence-checked (capability, not client identity) and pcall'd because these
+	-- can reject an ID the client does not fully know. Tooltips fire on hover, not
+	-- per frame, so this is not a hot path.
+	local function RelatedID(fn)
+		if type(fn) ~= "function" then
+			return nil
+		end
+		local ok, other = pcall(fn, id)
+		-- Same rule again, and it is needed independently: even with a non-secret id,
+		-- these APIs can hand back a secret number, and `other ~= id` then throws. The
+		-- pcall does NOT cover it — the call succeeds (ok == true) and the comparison
+		-- after it is what raises. So screen the return value before comparing it.
+		if not ok or issecretvalue(other) or type(other) ~= "number" then
+			return nil
+		end
+		if other ~= id then
+			return other
+		end
+		return nil
+	end
+
+	local base = RelatedID(C_Spell and C_Spell.GetBaseSpell)
+	if base then
+		tooltip:AddLine("Base spell ID: " .. base, 0.9, 0.7, 0.4)
+	end
+	local override = RelatedID(C_Spell and C_Spell.GetOverrideSpell)
+	if override then
+		tooltip:AddLine("Override spell ID: " .. override, 0.9, 0.7, 0.4)
+	end
+end
+
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
 	local SPELL_TYPE = Enum.TooltipDataType.Spell
 	local AURA_TYPES = {}
@@ -2534,72 +2813,7 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 		if not (isSpell or isAura) then
 			return
 		end
-		local id = tooltipData.id
-		-- issecretvalue() FIRST, before any comparison or concatenation — it is safe on nil
-		-- and on secrets, unlike everything below (same rule as BuffEngine.lua's aura read).
-		-- In combat an aura tooltip's id arrives as a SECRET number: type() still reports
-		-- "number", so a type check alone passes and gives false confidence, and the first
-		-- ~= or .. against it throws once execution is tainted by this addon. Observed
-		-- 2026-09-18 hovering a buff in combat.
-		--
-		-- Consequence, and it is a platform limit rather than something to work around: no
-		-- ID line appears for a restricted aura while in combat. Out of combat it shows
-		-- normally, and an aura whose spell is on Blizzard's never-secret allowlist still
-		-- shows even in combat — which is why this gates on the VALUE being secret rather
-		-- than on C_Secrets.ShouldAurasBeSecret(), a blanket combat gate that would
-		-- needlessly suppress the allowlisted case too.
-		if issecretvalue(id) or type(id) ~= "number" then
-			return
-		end
-		tooltip:AddLine((isAura and "Aura spell ID: " or "Spell ID: ") .. id, 0.8, 0.8, 0.8)
-
-		-- The aura secrecy level sits right under the ID line above: one guarded
-		-- API call and a prebuilt string, since this runs on every tooltip in the
-		-- game. An absent API or enum means no line at all, never an error. Every
-		-- TBT tile tooltip whose spell resolves reaches this same post-call through
-		-- SetSpellByID, so ns:ShowBuffTooltip must never add this line again for a
-		-- resolved spell -- only its own unresolved-ID branch does, since this
-		-- post-call never runs there.
-		local secrecyLine = ns:SecrecyLine(ns:SpellAuraSecrecy(id))
-		if secrecyLine then
-			tooltip:AddLine(secrecyLine, 0.8, 0.8, 0.8)
-		end
-
-		-- A spell and aura tooltip agree on this number because tooltipData.id IS the
-		-- spell ID in both cases — one field, not two that coincide. The divergence that
-		-- actually matters for tracking is a spell override: the ID a tooltip shows can
-		-- differ from the base spell, and UNIT_SPELLCAST_SUCCEEDED may report the other
-		-- one. Surface both sides whenever the client says they differ, so a mismatch is
-		-- visible at hover time instead of showing up as a timer that never fires.
-		-- Existence-checked (capability, not client identity) and pcall'd because these
-		-- can reject an ID the client does not fully know. Tooltips fire on hover, not
-		-- per frame, so this is not a hot path.
-		local function RelatedID(fn)
-			if type(fn) ~= "function" then
-				return nil
-			end
-			local ok, other = pcall(fn, id)
-			-- Same rule again, and it is needed independently: even with a non-secret id,
-			-- these APIs can hand back a secret number, and `other ~= id` then throws. The
-			-- pcall does NOT cover it — the call succeeds (ok == true) and the comparison
-			-- after it is what raises. So screen the return value before comparing it.
-			if not ok or issecretvalue(other) or type(other) ~= "number" then
-				return nil
-			end
-			if other ~= id then
-				return other
-			end
-			return nil
-		end
-
-		local base = RelatedID(C_Spell and C_Spell.GetBaseSpell)
-		if base then
-			tooltip:AddLine("Base spell ID: " .. base, 0.9, 0.7, 0.4)
-		end
-		local override = RelatedID(C_Spell and C_Spell.GetOverrideSpell)
-		if override then
-			tooltip:AddLine("Override spell ID: " .. override, 0.9, 0.7, 0.4)
-		end
+		ns:AddSpellIDLines(tooltip, tooltipData.id, isAura)
 	end)
 end
 

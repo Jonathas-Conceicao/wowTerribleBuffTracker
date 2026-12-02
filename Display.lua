@@ -324,16 +324,18 @@ end
 ---------------------------------------------------------------------
 -- Shared tooltip handler (Phase 22, D-18/D-19; extended Phase 23, D-01/D-02) —
 -- used by bar + icon OnEnter (opts = nil, unchanged Phase 22 behavior, D-03/D-22)
--- and by CDMTab settings grid (opts populated with showSpellID/showDuration/extraLines).
+-- and by CDMTab tiles and dialogs (opts with showSpellID/showDuration/metaKey/extraLines/addLines).
 -- Takes a frame (anchor), a proc table (numeric .spellID field), and optional opts.
--- Uniform: no type-discriminating branches (DISP-01) and no duplicated GameTooltip
--- wiring (DISP-03). Callers pass the proc directly — no legacy meta-info fallback chains.
+-- One branch on identity: a meta key (ns:IsMetaKey) is routed to ns:ShowMetaTrackerTooltip first;
+-- the rest is the user path, with no duplicated GameTooltip wiring (DISP-03). Callers pass the
+-- proc directly — no legacy meta-info fallback chains.
 ---------------------------------------------------------------------
 
 -- Fills GameTooltip with an item's own tooltip. SetItemByID is pcall'd: an item the client has
 -- not cached (or does not know) falls back to its name, or "Item", rather than the empty frame
--- SetItemByID can otherwise leave. Shared by the on-screen icons (ns:ShowBuffTooltip below) and
--- the CDM tab's item tiles, which add their own lines after it.
+-- SetItemByID can otherwise leave. Called from ns:ShowBuffTooltip's user path (a user item
+-- tracker's on-screen icon and the Add/Edit dialog's item preview) and from
+-- ns:ShowMetaTrackerTooltip for meta items.
 function ns:SetTooltipItem(itemID)
 	local ok = pcall(GameTooltip.SetItemByID, GameTooltip, itemID)
 	if not ok then
@@ -345,7 +347,187 @@ function ns:SetTooltipItem(itemID)
 	end
 end
 
+-- Phase 100 (MTRK-02): the stable tooltip name and the one grey line each fixed meta key shows.
+-- Item and spell keys carry their name from the client, so only the fixed keys are listed.
+local META_TRACKER_TEXT = {
+	[ns.META_KEY.LUST] = { name = "Lust", line = "Tracks every Heroism and Bloodlust effect" },
+	[ns.META_KEY.TRINKET] = { name = "Trinket", line = "Tracks all current season's on-use trinkets" },
+	[ns.META_KEY.POT] = { name = "Damage Potion", line = "Tracks all current season's damage potions" },
+	[ns.META_KEY.POT_HEALTH] = {
+		name = "Health Potion",
+		line = "Tracks quantity and cooldown of your best Healing Potion",
+	},
+	[ns.META_KEY.POT_MANA] = {
+		name = "Mana Potion",
+		line = "Tracks quantity and cooldown of your best Mana Potion",
+	},
+	[ns.META_KEY.POT_REJUV] = {
+		name = "Rejuvenation Potion",
+		line = "Tracks quantity and cooldown of your best Rejuvenation Potion",
+	},
+	[ns.META_KEY.POT_DISCOLORED] = {
+		name = "Discolored Healing Potion",
+		line = "Tracks quantity and cooldown of your best Discolored Healing Potion",
+	},
+	[ns.META_KEY.HEALTHSTONE] = {
+		name = "Healthstone",
+		line = "Tracks quantity and cooldown of your best Healthstone",
+	},
+	[ns.META_KEY.MANA_GEM] = {
+		name = "Mana Gem",
+		line = "Tracks quantity and cooldown of your best Mana Gem",
+	},
+}
+
+-- The one-liner for every meta key that is not one of the fixed keys, by kind. Label lookup only:
+-- whether a key is meta is ns:IsMetaKey's decision.
+local META_KIND_LINE = {
+	[ns.KIND.META_ITEM] = "Tracks quantity and cooldown of this particular item",
+	[ns.KIND.META_REMINDER] = "Reminds you when this class buff is missing",
+	[ns.KIND.META_OVERLAY] = "Shows a screen overlay while this proc is active. Only works while the buff is tracked in the Cooldown Manager",
+	[ns.KIND.META_SKILL] = "Tracks this ability",
+}
+
+-- A plain, concat-safe name for a meta tracker's tooltip header.
+local function MetaTrackerName(key, proc)
+	local text = META_TRACKER_TEXT[key]
+	if text then
+		return text.name
+	end
+	local itemID = ns:ItemKeyItemID(key)
+	if itemID then
+		local name = C_Item.GetItemNameByID(itemID)
+		if not issecretvalue(name) and type(name) == "string" then
+			return name
+		end
+		return "Item " .. tostring(itemID)
+	end
+	local spellID = ns:SpellKeySpellID(key) or ns:OverlayKeySpellID(key)
+	if spellID then
+		return ns:SpellLabel(spellID)
+	end
+	local label = proc and proc.label
+	if not issecretvalue(label) and type(label) == "string" then
+		return label
+	end
+	return "Unknown"
+end
+
+-- The TBT block every meta tracker tooltip ends with: TBT's own lines (duration, the caller's extra
+-- lines), a blank line, "TBT Meta Tracker: <name>" and the one grey line saying what it tracks. It
+-- follows the game's own spell or item tooltip, which ns:ShowMetaTrackerTooltip draws unchanged.
+-- Module state, not a closure per hover: one meta tooltip is shown at a time.
+local metaFooter = { owner = nil, key = nil, proc = nil, opts = nil, added = false }
+
+local function AddMetaFooter(tooltip)
+	local f = metaFooter
+	local opts = f.opts
+	if opts then
+		local duration = f.proc and f.proc.duration
+		if opts.showDuration and not issecretvalue(duration) and type(duration) == "number" and duration > 0 then
+			tooltip:AddLine("TBT Duration: " .. duration .. "s", 0.8, 0.8, 0.8)
+		end
+		if opts.extraLines then
+			for _, line in ipairs(opts.extraLines) do
+				tooltip:AddLine(line, 0.5, 0.5, 0.5)
+			end
+		end
+		if opts.addLines then
+			opts.addLines(tooltip)
+		end
+	end
+	tooltip:AddLine(" ")
+	local text = META_TRACKER_TEXT[f.key]
+	-- A bag-item tracker (metaItem:<itemID>, not one of the fixed keys above) reads as an item
+	-- tracker, so it is told apart from the built-in ones (Lust, Trinket, the potions).
+	if not text and ns:ItemKeyItemID(f.key) then
+		tooltip:AddLine("TBT Item Tracker: " .. MetaTrackerName(f.key, f.proc), 1, 1, 1)
+	else
+		tooltip:AddLine("TBT Meta Tracker: " .. MetaTrackerName(f.key, f.proc), 1, 1, 1)
+	end
+	local oneLiner = text and text.line or META_KIND_LINE[ns:KeyKind(f.key)]
+	if oneLiner then
+		tooltip:AddLine(oneLiner, 0.5, 0.5, 0.5, true)
+	end
+	f.added = true
+end
+
+local function ClearMetaFooter()
+	local f = metaFooter
+	f.owner, f.key, f.proc, f.opts, f.added = nil, nil, nil, nil, false
+end
+
+-- The block is added from Blizzard's tooltip post-call, so it lands after the body's last line and
+-- after Core.lua's TOOL-01 ID lines (registered first: Core.lua loads before this file). It also
+-- comes back when Blizzard rebuilds the tooltip itself, as it does once an uncached item's data
+-- arrives (TOOLTIP_DATA_UPDATE). Only GameTooltip owned by the hovered frame qualifies, and the state
+-- clears when the tooltip hides, so no other tooltip ever gets it. One table read for every other
+-- tooltip in the game.
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall then
+	TooltipDataProcessor.AddTooltipPostCall(TooltipDataProcessor.AllTypes or "ALL", function(tooltip)
+		local owner = metaFooter.owner
+		if owner and tooltip == GameTooltip and tooltip:GetOwner() == owner then
+			AddMetaFooter(tooltip)
+		end
+	end)
+end
+GameTooltip:HookScript("OnHide", ClearMetaFooter)
+
+-- Every meta tracker tooltip (bar, icon, reminder overlay, CDM tab tile) is built here: the game's own
+-- tooltip for the spell or item, exactly as anywhere else, then the TBT block at the bottom. frame
+-- anchors the tooltip; proc and opts may be nil. opts.addLines(tooltip), when given, adds the
+-- caller's own lines (bag count, warnings) above the TBT Meta Tracker line.
+function ns:ShowMetaTrackerTooltip(frame, key, proc, opts)
+	GameTooltip_SetDefaultAnchor(GameTooltip, frame)
+	local f = metaFooter
+	f.owner, f.key, f.proc, f.opts, f.added = frame, key, proc, opts, false
+
+	-- A family tracker (Health Potion, Healthstone...) shows the item its tile shows.
+	local itemID = ns:ItemKeyItemID(key) or ns:PotionFamilyItemID(key)
+	local procItemID = proc and proc.itemID
+	if not itemID and not issecretvalue(procItemID) and type(procItemID) == "number" and procItemID > 0 then
+		itemID = procItemID
+	end
+	local spellID = proc and proc.spellID
+	if issecretvalue(spellID) or type(spellID) ~= "number" then
+		spellID = ns:SpellKeySpellID(key) or ns:OverlayKeySpellID(key)
+	end
+	spellID = ns:OverlayTooltipSpellID(key) or spellID
+	if itemID then
+		ns:SetTooltipItem(itemID)
+	elseif spellID and C_Spell.GetSpellInfo(spellID) ~= nil then
+		GameTooltip:SetSpellByID(spellID)
+	else
+		GameTooltip:SetText(MetaTrackerName(key, proc), 1, 1, 1)
+		-- No spell tooltip ran, so TOOL-01 added no ID lines; a CDM tab tile still shows them.
+		if spellID and opts and opts.showSpellID then
+			ns:AddSpellIDLines(GameTooltip, spellID, false)
+		end
+	end
+	-- A spell or item lookup that found no data hides the tooltip, which cleared the state: show the
+	-- name instead, as above.
+	if f.owner ~= frame then
+		GameTooltip_SetDefaultAnchor(GameTooltip, frame)
+		f.owner, f.key, f.proc, f.opts, f.added = frame, key, proc, opts, false
+		GameTooltip:SetText(MetaTrackerName(key, proc), 1, 1, 1)
+	end
+	-- The post-call did not run (a hand-set text, a failed SetItemByID, or a client without
+	-- TooltipDataProcessor): add the block directly.
+	if not f.added then
+		AddMetaFooter(GameTooltip)
+	end
+	GameTooltip:Show()
+end
+
 function ns:ShowBuffTooltip(frame, proc, opts)
+	-- A meta key goes to the shared meta helper before anything else; a user key, and the Add/Edit
+	-- dialog previews (no key), fall through to the code below unchanged.
+	local metaKey = (opts and opts.metaKey) or (proc and proc.key)
+	if ns:IsMetaKey(metaKey) then
+		ns:ShowMetaTrackerTooltip(frame, metaKey, proc, opts)
+		return
+	end
+	ClearMetaFooter()
 	GameTooltip_SetDefaultAnchor(GameTooltip, frame)
 	-- An item tracker (a bag item's saved entry is the on-screen icon's proc) gets the item's own
 	-- tooltip: it has no spellID, and the spell path below would show only its label.
@@ -393,6 +575,9 @@ function ns:ShowBuffTooltip(frame, proc, opts)
 			for _, line in ipairs(opts.extraLines) do
 				GameTooltip:AddLine(line, 0.5, 0.5, 0.5)
 			end
+		end
+		if opts.addLines then
+			opts.addLines(GameTooltip)
 		end
 	end
 	GameTooltip:Show()
@@ -1152,7 +1337,10 @@ local function ApplyItemCount(icon, entry)
 	icon.chargeCount:Show()
 end
 
--- A cooldown slot's count: charges for a spell, stock for a bag item.
+-- A cooldown slot's count: charges for a spell, stock for a bag item or a potion family.
+--
+-- Phase 98 (FPOT-01/FPOT-03): a Forever potion family entry reads the tracked-count store too,
+-- through ns:HasTrackedItemCount, so its picked rank's count shows, 0 included.
 --
 -- Charges come from the game whoever owns the sweep: a typed duration says how long the player
 -- wants to wait, never how many charges the spell has.
@@ -1169,7 +1357,7 @@ local function ApplySlotCount(icon, entry)
 	if icon._cntGen ~= ns.cooldownGeneration or icon._cntKey ~= entry.key then
 		icon._cntGen = ns.cooldownGeneration
 		icon._cntKey = entry.key
-		if ns:IsBagItemEntry(entry) then
+		if ns:HasTrackedItemCount(entry) then
 			ApplyItemCount(icon, entry)
 		else
 			local spellID = entry.spellID
@@ -1228,6 +1416,12 @@ local function ApplyUserCooldown(icon, entry, now)
 	-- false, not nil, so "asserted clear" is distinguishable from "never asserted": a pooled
 	-- widget arriving here for the first time must always be told, and nil is what it starts at.
 	local want = running and startedAt or false
+	-- Phase 98 (FPOT-03): a potion family with none held stays grey even when ready. The set index
+	-- comes first, so a non-family entry pays one table index and no function call. Both values are
+	-- plain booleans built from plain numbers; a nil count (never readable) is not grey, and a bag
+	-- item at 0 is not touched.
+	local empty = ns.potionFamilyKeySet[entry.key] == true and ns:TrackedItemCount(entry.key) == 0
+	local grey = running or empty
 
 	-- Stamped for the same reason the buff path stamps icon._lastStart: SetCooldown is
 	-- fire-and-forget, so re-issuing it every tick would restart the animation every frame.
@@ -1243,10 +1437,11 @@ local function ApplyUserCooldown(icon, entry, now)
 	-- Grey while running, full colour when ready -- the same rule the engine path applies, but
 	-- reached by comparing numbers instead of relaying a secret boolean, so the GCD cannot leak
 	-- into it and there is no stale-snapshot problem to guard against.
-	if icon._userCdGrey ~= running then
-		icon._userCdGrey = running
+	-- Phase 98: also grey for an empty potion family (see `grey` above).
+	if icon._userCdGrey ~= grey then
+		icon._userCdGrey = grey
 		icon._desat = nil
-		icon.icon:SetDesaturated(running)
+		icon.icon:SetDesaturated(grey)
 	end
 
 	return true
@@ -1260,7 +1455,10 @@ local function ApplyCooldownSlot(icon, entry, settings, now)
 		spellID = nil
 	end
 
-	ApplyCachedIcon(icon, spellID, entry.iconOverride)
+	-- Phase 98 (FPOT-01): a potion family entry has no iconOverride by design -- the pick is
+	-- runtime-only and never saved -- so its icon comes from the runtime table Providers.lua fills.
+	-- ApplyCachedIcon re-caches when the override changes, so a rank switch swaps the texture.
+	ApplyCachedIcon(icon, spellID, entry.iconOverride or ns.potionFamilyIcon[entry.key])
 	ApplyIconStyle(icon, settings)
 	-- Phase 75 (BUFFDISP-02): the cooldown look, asserted before either sweep owner below runs, so
 	-- the handover from a buff re-issues the cooldown in this same pass.
@@ -1335,8 +1533,18 @@ local function ApplyCooldownSlot(icon, entry, settings, now)
 				-- current patch, so entry.duration stays 0, ApplyUserCooldown declines it at
 				-- its first guard, and it falls through to here and renders grey. No
 				-- cooldown means READY, which is full colour.
+				--
+				-- Phase 98 (FPOT-03): the one exception is a potion family with none held, which is
+				-- grey at 0 even before any cooldown was read (duration 0 lands here too). This
+				-- terminus re-runs on every count change, because the pick, the in-combat re-pick, the
+				-- decrement and the reconcile all call ns:MarkCooldownsDirty (98-01).
 				icon.cooldown:Clear()
-				ClearIconDesaturation(icon)
+				if ns.potionFamilyKeySet[entry.key] == true and ns:TrackedItemCount(entry.key) == 0 then
+					icon._desat = nil
+					icon.icon:SetDesaturated(true)
+				else
+					ClearIconDesaturation(icon)
+				end
 			end
 		end
 	end

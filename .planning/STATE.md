@@ -1,15 +1,15 @@
 ---
 gsd_state_version: 1.0
-milestone: v0.5.8
-milestone_name: "Headmaster's Charge reminder"
+milestone: v0.6.0
+milestone_name: "Proc Overlay and Meta Tracker improvements"
 status: complete
-last_updated: "2026-11-26"
-last_activity: 2026-11-26 — v0.5.8 archived (audit passed), squash-merged to main, released as v0.5.8
+last_updated: "2026-12-01"
+last_activity: 2026-12-01 — Milestone v0.6.0 completed, archived, squash-merged to main and released
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 1
-  completed_plans: 1
+  total_phases: 10
+  completed_phases: 10
+  total_plans: 21
+  completed_plans: 21
   percent: 100
 ---
 
@@ -17,23 +17,27 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-26)
+See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** Players can see countdown timers for buffs/cooldowns that the game no longer surfaces automatically.
-**Current focus:** v0.5.8 shipped and archived 2026-11-26, squash-merged to `main` and released (`release.bat 0.5.8`, at the user's request). Next: `/gsd-new-milestone` (phases continue at 94).
+**Current focus:** none — v0.6.0 shipped 2026-12-01; the next milestone is not started (`/gsd-new-milestone`).
 
 ## Current Position
 
-Phase: 93 — Release Review (complete)
-Plan: none; see `.planning/milestones/v0.5.8-phases/93-release-review/93-SUMMARY.md`
-Status: Milestone audit PASSED (`.planning/v0.5.8-MILESTONE-AUDIT.md`). Every check verified in
-game on Forever.
-Last activity: 2026-11-26 — milestone archived, squash-merged and released
+Phase: none — milestone v0.6.0 complete
+Plan: —
+Status: awaiting the next milestone. Next phase number: **104**.
 
-Progress: [██████████] 100% (4/4 phases)
+Progress: [██████████] 100%
 
+- v0.6.0 (shipped 2026-12-01): phases 94-103; directories archived at
+  `.planning/milestones/v0.6.0-phases/`. README and screenshots deferred to backlog 999.35.
+- v0.6.0 (started 2026-11-30): branch `milestone/v0.6.0-proc-overlay-meta-trackers`, cut from
+  `topic/dev` (`acde475`), which carries the pre-milestone backlog intake, banner art and probe.
+  Proc research (which procs exist on Forever, retail-style presentation) runs inside the overlay
+  phase, by user decision. Probe findings: `.planning/research/PROC-STACKS-PROBE.md`.
 - v0.5.8 (shipped 2026-11-26): branch `milestone/v0.5.8-headmasters-charge`, phases 90-93.
-- Phases started at **90**; the next milestone starts at **94** (numbering never restarts).
+- Phases started at **94**; the next milestone starts at **104** (numbering never restarts).
 - v0.5.8's phase directories are archived at `.planning/milestones/v0.5.8-phases/`.
 - Every milestone ends with a **Release Review** phase: README + CHANGELOG drafted by agents, the
   user reviews them as the last step (PROJECT.md → Milestone Close-out). No CHANGELOG edits before
@@ -54,7 +58,15 @@ Progress: [██████████] 100% (4/4 phases)
 
 ## Last Milestone at a Glance
 
-v0.5.8 Headmaster's Charge reminder: a Forever reminder for the staff's party Intellect buff,
+v0.6.0 Proc Overlay and Meta Tracker improvements: proc overlays on both clients (art, colour, size,
+position, rotation, liquid drain, preview, hide-the-buff), Forever Suggested class procs with
+Fingers of Frost split by charges, Forever stack numbers (non-stacking learned), six Forever
+potion-family trackers, per-reminder lead time, and meta tracker banners and tooltips. 28 of 28
+requirements; reminder lead time and six classes' procs ship untested. Full record:
+`.planning/MILESTONES.md` (v0.6.0 entry), `.planning/milestones/v0.6.0-ROADMAP.md`,
+`.planning/milestones/v0.6.0-MILESTONE-AUDIT.md`.
+
+**Before:** v0.5.8 Headmaster's Charge reminder: a Forever reminder for the staff's party Intellect buff,
 offered while the staff is equipped, loaded on every character, whose click uses main-hand slot 16
 only while the staff is there (verified in game). 8 of 8 requirements. Full record:
 `.planning/MILESTONES.md` (v0.5.8 entry), `.planning/milestones/v0.5.8-ROADMAP.md`,

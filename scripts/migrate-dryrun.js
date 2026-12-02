@@ -20,6 +20,9 @@
 // reminder's "Ends when you cast" list (endOnCast) into its "Also satisfied by" list
 // (alternatives); buff and cooldown trackers keep endOnCast. v12 (Phase 67, MIG-03) drops racial
 // trackers, identified by key shape only (metaSkill:<id>, metaSkillCd:<id>, racial, racial2).
+// The Phase 94 overlays table (userOverlay:<id> and, from Phase 96, metaOverlay:<id> records) is a
+// plain seeded default, outside every migration step: case N proves it is seeded when absent and
+// comes out deep-equal when present; cases O and P prove no field is ever stamped onto a record.
 //
 // `--selftest` runs the migration mirror against embedded v0.4.1-shaped, pre-v7 and racial-bearing
 // fixtures with hard assertions -- there is no Lua test runner and the only real runtime is the WoW
@@ -44,6 +47,8 @@ const KIND = {
   META_REMINDER: 'metaReminder',
   META_ITEM: 'metaItem',
   USER_ITEM: 'userItem',
+  USER_OVERLAY: 'userOverlay',
+  META_OVERLAY: 'metaOverlay',
 };
 const META_KEY = {
   LUST: 'metaSkill:lust',
@@ -51,7 +56,7 @@ const META_KEY = {
   POT: 'metaItem:pot',
 };
 const SPELL_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.META_SKILL]);
-const KNOWN_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.USER_REMINDER, KIND.META_SKILL, KIND.META_REMINDER, KIND.META_ITEM, KIND.USER_ITEM]);
+const KNOWN_KINDS = new Set([KIND.USER_BUFF, KIND.USER_CD, KIND.USER_REMINDER, KIND.META_SKILL, KIND.META_REMINDER, KIND.META_ITEM, KIND.USER_ITEM, KIND.USER_OVERLAY, KIND.META_OVERLAY]);
 // Mirrors Core.lua's ns.REMINDER_KINDS (Phase 57.5): the kinds schema v11 converts.
 const REMINDER_KINDS = new Set([KIND.USER_REMINDER, KIND.META_REMINDER]);
 
@@ -485,6 +490,7 @@ function migrate(db, log) {
 
   // --- Core.lua ADDON_LOADED defaults, in source order -------------------------
   if (g('dialogStyle') != null) { db.delete('dialogStyle'); log.push('clear dialogStyle (dev-only)'); }
+  if (!g('overlays'))              { db.set('overlays', new Map());     log.push('seed overlays = {}'); }
   if (g('tbtVisible') == null)     { db.set('tbtVisible', true);        log.push('seed tbtVisible = true'); }
   if (g('mergeMode') == null)      { db.set('mergeMode', false);        log.push('seed mergeMode = false'); }
   if (!g('containerSettings'))     { db.set('containerSettings', new Map()); }
@@ -1534,6 +1540,118 @@ function caseM(expect) {
   expect(tb.get('userBuff:1719') === buff, 'userBuff:1719: object identity changed');
 }
 
+// Fixture N: a current-schema file carrying a user overlay (Phase 94, PROC-02).
+const FIXTURE_N = `
+TerribleBuffTrackerDB = {
+	["schemaVersion"] = 12,
+	["overlays"] = {
+		["userOverlay:400589"] = { ["spellID"] = 400589, ["section"] = "hidden", ["layoutOrder"] = 3 },
+	},
+	["trackedBuffs"] = {
+		["userBuff:1719"] = { ["trackerType"] = "userBuff", ["key"] = "userBuff:1719", ["spellID"] = 1719, ["section"] = "buffs", ["layoutOrder"] = 1 },
+	},
+}
+`;
+
+// Fixture O: overlay records carrying every Phase 95 appearance field, and one carrying none.
+const FIXTURE_O = `
+TerribleBuffTrackerDB = {
+	["schemaVersion"] = 12,
+	["overlays"] = {
+		["userOverlay:400589"] = { ["spellID"] = 400589, ["section"] = "overlays", ["layoutOrder"] = 1, ["art"] = "placeholder", ["color"] = { ["r"] = 0.2, ["g"] = 0.4, ["b"] = 1 }, ["scale"] = 1.5, ["position"] = "LeftRight", ["indicator"] = "down", ["hideBuff"] = true },
+		["userOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 2 },
+	},
+	["trackedBuffs"] = {},
+}
+`;
+
+// Deep, order-sensitive serialisation of a parsed value, for byte-for-byte comparison.
+function canon(v) {
+  if (v instanceof Map) return '{' + [...v.entries()].map(([k, x]) => JSON.stringify(k) + ':' + canon(x)).join(',') + '}';
+  return JSON.stringify(v);
+}
+
+// Case N: the overlays table (Phase 94). (a) A fixture with no overlays key (Fixture A, the
+// v0.4.1 shape) ends with an empty overlays table. (b) Fixture N's overlay record comes out
+// deep-equal, same object identity, and no migration step logs anything about it.
+function caseN(expect) {
+  const dbA = parse(FIXTURE_A);
+  expect(!dbA.has('overlays'), 'Fixture A unexpectedly carries an overlays key');
+  migrate(dbA, []);
+  const ovA = dbA.get('overlays');
+  expect(ovA instanceof Map && ovA.size === 0, `overlays expected an empty table, got ${canon(ovA)}`);
+
+  const db = parse(FIXTURE_N);
+  const ov = db.get('overlays');
+  const rec = ov.get('userOverlay:400589');
+  const before = canon(ov);
+  const log = [];
+  migrate(db, log);
+  expect(db.get('overlays') === ov, 'overlays: table identity changed');
+  expect(ov.get('userOverlay:400589') === rec, 'userOverlay:400589: object identity changed');
+  expect(canon(db.get('overlays')) === before, `overlays changed: ${before} -> ${canon(db.get('overlays'))}`);
+  expect(canon(rec) === '{"spellID":400589,"section":"hidden","layoutOrder":3}', `userOverlay:400589 mis-parsed or rewritten: ${canon(rec)}`);
+  expect(!db.get('trackedBuffs').has('userOverlay:400589'), 'an overlay leaked into trackedBuffs');
+  const touched = log.filter(line => /overlay/i.test(line));
+  expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
+  migrate(db, []);
+  expect(canon(db.get('overlays')) === before, 'overlays changed on a second login');
+}
+
+// Case O: Phase 95 appearance fields survive two logins untouched, and a record without them
+// gains none.
+function caseO(expect) {
+  const db = parse(FIXTURE_O);
+  const ov = db.get('overlays');
+  const before = canon(ov);
+  const log = [];
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, `overlays changed on login 1: ${before} -> ${canon(db.get('overlays'))}`);
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, 'overlays changed on login 2');
+  const plain = ov.get('userOverlay:11213');
+  expect(canon(plain) === '{"spellID":11213,"section":"overlays","layoutOrder":2}', `plain overlay stamped: ${canon(plain)}`);
+  const touched = log.filter(line => /overlay/i.test(line));
+  expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
+}
+
+// Fixture P (Phase 96): meta overlay records (a Forever class proc placed from Suggested). One bare
+// (its defaults come from its ProcRow at read time), one carrying user edits, and a typed overlay
+// for the same spell as the bare one, which coexists under its own key.
+const FIXTURE_P = `
+TerribleBuffTrackerDB = {
+	["schemaVersion"] = 12,
+	["overlays"] = {
+		["metaOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 1 },
+		["metaOverlay:16870"] = { ["spellID"] = 16870, ["section"] = "hidden", ["layoutOrder"] = 1, ["art"] = "placeholder", ["scale"] = 1.5, ["color"] = { ["r"] = 0.2, ["g"] = 0.4, ["b"] = 1 } },
+		["userOverlay:11213"] = { ["spellID"] = 11213, ["section"] = "overlays", ["layoutOrder"] = 2 },
+	},
+	["trackedBuffs"] = {},
+}
+`;
+
+// Case P: meta overlay records survive two logins with table and record identity unchanged, the
+// bare one gains no default, and no migration step logs anything about an overlay.
+function caseP(expect) {
+  const db = parse(FIXTURE_P);
+  const ov = db.get('overlays');
+  const recs = [...ov.entries()];
+  const before = canon(ov);
+  const log = [];
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, `overlays changed on login 1: ${before} -> ${canon(db.get('overlays'))}`);
+  migrate(db, log);
+  expect(canon(db.get('overlays')) === before, 'overlays changed on login 2');
+  expect(db.get('overlays') === ov, 'overlays: table identity changed');
+  for (const [k, rec] of recs) expect(ov.get(k) === rec, `${k}: object identity changed`);
+  const bare = ov.get('metaOverlay:11213');
+  expect(canon(bare) === '{"spellID":11213,"section":"overlays","layoutOrder":1}', `bare meta overlay stamped: ${canon(bare)}`);
+  const tb = db.get('trackedBuffs');
+  expect(![...tb.keys()].some(k => /Overlay:/.test(k)), 'an overlay key leaked into trackedBuffs');
+  const touched = log.filter(line => /overlay/i.test(line));
+  expect(touched.length === 0, `a migration step touched the overlays: ${touched.join(' | ')}`);
+}
+
 function selftest() {
   let failures = 0;
   let caseCount = 0;
@@ -1570,6 +1688,9 @@ function selftest() {
   runCase('v10 -> v11: reminder cast rules become alternatives, buffs and cooldowns keep theirs', caseK);
   runCase('v9 -> v11 chain: an absent buff becomes a reminder whose cast rule becomes alternatives', caseL);
   runCase('client-written file with racial trackers -> v12', caseM);
+  runCase('overlays: seeded when absent, untouched when present', caseN);
+  runCase('overlays: appearance fields survive two logins, none stamped', caseO);
+  runCase('overlays: meta overlay records survive two logins, none stamped', caseP);
 
   if (failures === 0) {
     console.log(`SELFTEST PASS (${caseCount} cases)`);

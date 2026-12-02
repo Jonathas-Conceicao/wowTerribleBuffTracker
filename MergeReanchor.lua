@@ -14,9 +14,12 @@ local _, ns = ...
 --   FIELD READS: itemFrame.cooldownID, the child regions (Icon, Cooldown, Applications -- read only
 --     to tell a buff icon from a cooldown icon -- Bar, Bar.Name, Bar.Duration) and the viewer's
 --     settings fields (iconScale, timerShown, tooltipsShown, barContent, baseBarWidth,
---     barWidthScale)
---   C getters: GetParent, GetHeight, GetWidth, GetEffectiveScale, GetPoint, and IsShown on the
---     bar's Name/Duration strings
+--     barWidthScale); on Forever also itemFrame.auraInstanceID and itemFrame.auraDataCached, whose
+--     .applications is passed straight to a TBT FontString's SetText, never compared or formatted
+--   C getters: GetParent, GetHeight, GetWidth, GetEffectiveScale, GetPoint, GetFrameStrata,
+--     GetFrameLevel, and IsShown on the bar's Name/Duration strings
+--   On Forever only, a TBT-owned stack frame (a child of the TBT container, anchored to the TBT
+--     cell, never to or into a CDM frame) shows the stack count Forever's CDM does not draw.
 --   C setters on the item frame: ClearAllPoints, SetPoint, SetScale, SetWidth (bars), SetAlpha,
 --     SetIgnoreParentAlpha, SetMouseClickEnabled, SetMouseMotionEnabled
 --   C setters on its child regions: SetHideCountdownNumbers, SetDrawSwipe, SetShown, the Bar's
@@ -89,6 +92,182 @@ local origY = setmetatable({}, weak)
 
 -- Every TBT cell, so one is never captured as a Blizzard anchor.
 local isCell = setmetatable({}, weak)
+
+-- Forever only: item frame -> TBT's own stack frame drawn over it, and item frame -> the
+-- auraDataCached table its text was last set from. The CDM replaces that table on every refresh,
+-- so a reference compare tells a changed stack count from an unchanged one.
+local stackFrameOf = setmetatable({}, weak)
+local stackSeen = setmetatable({}, weak)
+
+-- Whether a buff stacks is learned, not known: neither the CDM's cooldown info nor the spell says so,
+-- and in combat the count is secret. Whenever the count is readable (out of combat) TBT records, per
+-- cooldownID, whether it stacks (a non-stacking aura reads 0, a stacking one 1 or more), saved in
+-- ns.db.auraStacks. A secret count is then hidden for a cooldownID learned not to stack; one never
+-- seen out of combat still shows its count, which may read 0 (accepted by the user, 2026-12-01).
+local function LearnStacks(itemFrame, apps)
+	local id = itemFrame.cooldownID
+	if issecretvalue(id) or type(id) ~= "number" or not ns.db then
+		return
+	end
+	local stacks = apps > 0
+	local learned = ns.db.auraStacks
+	if not learned then
+		learned = {}
+		ns.db.auraStacks = learned
+	end
+	if learned[id] ~= stacks then
+		learned[id] = stacks
+	end
+end
+
+local function LearnedNoStacks(itemFrame)
+	local id = itemFrame.cooldownID
+	local learned = ns.db and ns.db.auraStacks
+	return learned ~= nil and not issecretvalue(id) and id ~= nil and learned[id] == false
+end
+
+-- Sets the stack text from the CDM's cached aura table, or hides it while the item holds no aura
+-- instance or the aura does not stack. The applications value (secret in combat) is only ever passed
+-- to SetText; a readable one is compared, to learn and to hide a 0.
+local function UpdateStack(itemFrame, f)
+	-- The stack frame is not a child of the item frame, so it follows the item frame's own
+	-- visibility here: a pool release (Pool_HideAndClearAnchors) or any other Blizzard-side hide
+	-- leaves the aura fields set. Read-only C getter, pcall'd without a closure; an unreadable
+	-- answer falls through to the aura checks.
+	local ok, shown = pcall(itemFrame.IsShown, itemFrame)
+	if ok and not issecretvalue(shown) and shown == false then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	local inst = itemFrame.auraInstanceID
+	if not issecretvalue(inst) and inst == nil then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	local cached = itemFrame.auraDataCached
+	if issecretvalue(cached) or not ns:CanReadTable(cached) then
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	if cached == stackSeen[itemFrame] and (f:IsShown() or f.stackHidden) then
+		return
+	end
+	stackSeen[itemFrame] = cached
+	local apps = cached.applications
+	local show = false
+	if issecretvalue(apps) then
+		show = not LearnedNoStacks(itemFrame)
+	elseif type(apps) == "number" then
+		LearnStacks(itemFrame, apps)
+		show = apps > 0
+	end
+	if show then
+		f.text:SetText(apps)
+		f.stackHidden = nil
+		f:Show()
+	else
+		f.stackHidden = true
+		f:Hide()
+	end
+end
+
+-- Forever only: creates (once per item frame), sizes, anchors and layers TBT's stack frame over a
+-- placed buff icon or buff bar icon, matching the CDM's own Applications font and anchor. The frame
+-- is a child of the cell's parent (the TBT container): the cell itself is hidden, and nothing is
+-- ever created on or parented into a CDM frame. Cooldown icons and name-only bars get no number.
+local function PlaceStack(itemFrame, cell, kind, settings, height, cellHeight)
+	local stackKind
+	if kind == "bar" then
+		if itemFrame.Icon and not (settings and settings.barContent == 2) then
+			stackKind = "bar"
+		end
+	elseif itemFrame.Applications then
+		stackKind = "icon"
+	end
+	local f = stackFrameOf[itemFrame]
+	if not stackKind then
+		if f then
+			f.active = false
+			f:Hide()
+		end
+		stackSeen[itemFrame] = nil
+		return
+	end
+	-- A frame built under another container is retired rather than reparented: its scale is
+	-- relative to its own container, and the cell's container changes only on a container move.
+	if f and f:GetParent() ~= cell:GetParent() then
+		f:Hide()
+		f = nil
+	end
+	if not f then
+		f = CreateFrame("Frame", nil, cell:GetParent())
+		f:EnableMouse(false)
+		f.text =
+			f:CreateFontString(nil, "OVERLAY", stackKind == "bar" and "NumberFontNormalSmall" or "NumberFontNormal")
+		stackFrameOf[itemFrame] = f
+	end
+	if f.kind ~= stackKind then
+		f.kind = stackKind
+		f.text:ClearAllPoints()
+		if stackKind == "bar" then
+			f.text:SetFontObject("NumberFontNormalSmall")
+			f.text:SetJustifyH("RIGHT")
+			f.text:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -5, 5)
+		else
+			f.text:SetFontObject("NumberFontNormal")
+			f.text:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+		end
+	end
+
+	local cellScale = cell:GetScale()
+	if issecretvalue(cellScale) or not (cellScale > 0 and cellScale < math.huge) then
+		f.active = false
+		f:Hide()
+		stackSeen[itemFrame] = nil
+		return
+	end
+	f:SetScale(cellScale * cellHeight / height)
+	if stackKind == "icon" then
+		local w = itemFrame:GetWidth()
+		if not issecretvalue(w) and type(w) == "number" and w > 0 and w < math.huge then
+			f:SetSize(w, height)
+		else
+			f:SetSize(height, height)
+		end
+	else
+		f:SetSize(height, height)
+	end
+	f:ClearAllPoints()
+	if stackKind == "bar" then
+		f:SetPoint("LEFT", cell, "LEFT", 0, 0)
+	else
+		f:SetPoint("CENTER", cell, "CENTER", 0, 0)
+	end
+
+	local strata = itemFrame:GetFrameStrata()
+	if not issecretvalue(strata) and type(strata) == "string" then
+		f:SetFrameStrata(strata)
+	else
+		f:SetFrameStrata("HIGH")
+	end
+	local level = itemFrame:GetFrameLevel()
+	if not issecretvalue(level) and type(level) == "number" then
+		f:SetFrameLevel(level + 20)
+	end
+	-- The container's opacity lives on its cells, not on the container this frame is a child of,
+	-- so the number takes the same alpha as the item frame it labels.
+	f:SetAlpha(settings and settings.alpha or 1)
+
+	-- A pooled frame may now show another spell: its text is re-set from the current table. Only an
+	-- active frame (cleared on every hide path above and on release) is refreshed by
+	-- ns:RefreshMergedStacks, so a number hidden on purpose never comes back from an aura refresh.
+	f.active = true
+	stackSeen[itemFrame] = nil
+	UpdateStack(itemFrame, f)
+end
 
 -- All of an id's per-id entries go together, so the maps never describe different id sets. The
 -- flush's prune walks cellByID and would never reach the others once that entry is gone.
@@ -336,6 +515,14 @@ local function ReleaseItem(itemFrame)
 	if not placedOn[itemFrame] then
 		return
 	end
+	-- The stack number is TBT-only and cannot raise, so it goes first: a raise in the Blizzard
+	-- restyling below must not leave it shown on the container after Merge Mode is off.
+	local sf = stackFrameOf[itemFrame]
+	if sf then
+		sf.active = false
+		sf:Hide()
+	end
+	stackSeen[itemFrame] = nil
 	CaptureBlizzardAnchor(itemFrame)
 	local viewer = itemFrame:GetParent()
 	itemFrame:ClearAllPoints()
@@ -434,6 +621,12 @@ local function PlaceItem(itemFrame, force)
 	itemFrame:SetPoint(point, cell, point, 0, 0)
 
 	ApplyMergedStyle(itemFrame, settingsByID[id], kind, labelByID[id])
+
+	-- Forever's CDM draws no stack count; TBT draws its own. Past the dirty check, so it costs
+	-- nothing in the steady state; on retail nothing is ever created.
+	if ns.CLIENT_IS_FOREVER == true then
+		PlaceStack(itemFrame, cell, kind, settingsByID[id], height, cellHeight)
+	end
 
 	placedOn[itemFrame], placedGen[itemFrame], placedID[itemFrame] = cell, placeGeneration, id
 end
@@ -548,6 +741,23 @@ function ns:ReassertMergedSwipe()
 			if cooldown then
 				cooldown:SetDrawSwipe(false)
 			end
+		end
+	end
+end
+
+-- Forever only: re-sets every placed stack frame's text after the CDM refreshed its aura cache.
+-- Called from the end of the deferred shown-slot pass (UNIT_AURA player/target, after the CDM's
+-- synchronous RefreshData swapped auraDataCached); never from a render or an OnUpdate. Allocates
+-- nothing: an unchanged table costs one read and one IsShown, and no SetText. On ns because
+-- MergeMode.lua calls it.
+function ns:RefreshMergedStacks()
+	if ns.CLIENT_IS_FOREVER ~= true then
+		return
+	end
+	for itemFrame in pairs(placedOn) do
+		local f = stackFrameOf[itemFrame]
+		if f and f.active then
+			UpdateStack(itemFrame, f)
 		end
 	end
 end

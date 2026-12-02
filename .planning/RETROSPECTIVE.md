@@ -2,6 +2,41 @@
 
 *A living document updated after each milestone. Lessons feed forward into future planning.*
 
+## Milestone: v0.6.0 — Proc Overlay and Meta Tracker improvements
+
+**Shipped:** 2026-12-01 (archived, squash-merged and released; CHANGELOG reviewed by the user on the branch, README deferred)
+**Phases:** 10 (94-103) | **Plans:** 21 | **Commits:** 172 before the close | **Span:** 2 days
+
+### What Was Built
+
+- Proc overlays on both clients with Forever Suggested class procs, rotation, a liquid drain and
+  Fingers of Frost's stack split; Forever stack numbers and six potion families; reminder lead
+  time; meta tracker banners and tooltips.
+
+### What Worked
+
+- **StatusBar-driven clipping for secret values**: the drain and the stack gate never compare a
+  secret, and both worked in combat on Forever first time once the geometry was right.
+- **Live fixes during the testing pass**: the user tested, reported, and got a deploy within the
+  same session, which settled most look-and-feel questions quickly.
+
+### What Was Inefficient
+
+- **New patterns where one existed**: overlays first got a red "unlearned" tint instead of the
+  CDM's grey/hide look; the user had to call it out.
+- **Patching around a filter** (a rune itemID allowlist) before finding the cause (Forever classes
+  the runes as Trade Goods); reverted and fixed at the root after the user asked why.
+- **The probe stayed installed** into the testing pass and cluttered the UI.
+- **gsd-tools milestone complete** wrote junk accomplishments, a UTC date and dropped STATE notes;
+  rebuilt by hand.
+
+### Key Lessons
+
+- Reuse the existing look and behaviour for a new surface before inventing one.
+- When something is filtered out, find which filter and why before special-casing it.
+- Uninstall the probe from every client once implementation starts.
+- A pulse/scale animation on a parent does not move a child clip rect; hold the pulse while clipping.
+
 ## Milestone: v0.5.8 — Headmaster's Charge reminder
 
 **Shipped:** 2026-11-26 (archived, squash-merged and released; CHANGELOG reviewed by the user on the branch)

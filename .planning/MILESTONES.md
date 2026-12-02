@@ -1,5 +1,22 @@
 # Milestones
 
+## v0.6.0 Proc Overlay and Meta Tracker improvements (Shipped: 2026-12-01)
+
+**Scope:** Blizzard-style proc overlays for any CDM-tracked buff on both clients (Suggested class procs on Forever), Forever stack numbers and potion-family trackers, per-reminder lead time, and recognisable meta trackers (banner and tooltip). A minor version: a major feature ships.
+**Phases:** 10 (94-103), 21 plans; Phase 102 was the user's in-game pass (with live fixes), Phase 103 the Release Review.
+**Timeline:** 2 days (2026-11-30 to 2026-12-01), 172 commits before the close, on a branch cut from `topic/dev`. Outside `.planning/`, `tools/` and `Media/`: 16 files, +5169 / -316; 17 new shipped textures.
+**Verified on:** WoW Forever and retail, by the user: overlays (retail raids; Forever mage and druid, every position, rotation, drain, preview), Fingers of Frost's stack split, stacks in combat, the six potion families, runes in Suggested, banners and tooltips, Headmaster's Charge unknown while unequipped.
+**Requirements:** 28 / 28 closed.
+**Known deferred items at close:** reminder lead time (Phase 99) and the hunter, paladin, priest, rogue, shaman and warlock procs (and Nature's Grace) ship untested by user decision; README and screenshots deferred to backlog 999.35. See `milestones/v0.6.0-ROADMAP.md` and `milestones/v0.6.0-MILESTONE-AUDIT.md`.
+
+### Key accomplishments
+
+- **Overlays tab (both clients).** Any CDM-tracked buff becomes a screen overlay drawn with Blizzard's SpellActivationOverlay geometry and template; art, colour, size, position and rotation per overlay; a duration drain like liquid running out; a preview while the CDM settings are open; an optional hide-the-buff in Merge Mode. Unknown overlays never draw.
+- **Forever Suggested procs.** Each class's Forever procs with retail-style art shipped from SpellActivationOverlay (MIT) plus retail's Overpowered Missiles art for Missile Barrage; Fingers of Frost shows its second side only at two charges.
+- **Secret-safe geometry.** The drain and the stack split feed the secret expiration or count straight to a StatusBar and clip art against its fill; nothing secret is ever compared.
+- **Forever stacks and potions.** Stack numbers over Merge Mode buff icons, with non-stacking auras learned out of combat; Health, Mana, Rejuvenation, Discolored, Healthstone and Mana Gem trackers showing the best usable rank, its count and the shared cooldown.
+- **Meta tracker identity and reminders.** User-drawn banners (meta and item variants) on built-in tiles, `TBT Meta Tracker:` tooltips, per-reminder lead time, Suggested hiding what is already tracked, and TBT tabs following Show Unlearned.
+
 ## v0.5.8 Headmaster's Charge reminder (Shipped: 2026-11-26)
 
 **Scope:** A Forever reminder for Headmaster's Charge's party Intellect buff, offered while the staff is equipped, whose click uses the equipped staff. A patch. The first milestone closing with a Release Review (README and CHANGELOG drafted by agents, reviewed by the user).

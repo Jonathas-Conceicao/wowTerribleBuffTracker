@@ -64,7 +64,7 @@ end
 
 -- Ordered list of meta-buff keys for CDM tab Suggested section.
 -- Per-key display data (icon, label, duration, spellID) comes from ns:GetDisplayInfoForKey;
--- description text is CDMTab-local (META_DESCRIPTIONS in CDMTab.lua).
+-- tooltip name and one-liner live in Display.lua (META_TRACKER_TEXT, read by ns:ShowMetaTrackerTooltip).
 ns.SUGGESTED_KEYS = { ns.META_KEY.LUST, ns.META_KEY.TRINKET, ns.META_KEY.POT }
 
 -- Hoisted to module scope (was function-local inside ns:InitBuffEngine) because the schema
@@ -977,7 +977,10 @@ function ns:GetActiveTimers()
 			end
 		elseif
 			ns.reminderAuraID[key] == nil
-			or (proc.section ~= "hidden" and (ns.configOpen or ns.editModeActive or ns:ReminderInLead(proc, now)))
+			or (
+				proc.section ~= "hidden"
+				and (ns.configOpen or ns.editModeActive or ns:ReminderInLead(proc, now, ns.db.trackedBuffs[key]))
+			)
 		then
 			activeTimerSet[key] = proc
 		end
@@ -1029,17 +1032,21 @@ end
 -- full edit (Phase 54; userReminder since Phase 57.2, so right-click Edit works on a reminder
 -- tile). A bag item (a metaItem with a numeric itemID, Phase 76, BUFFCD-05) opens a buff-only
 -- edit whose commit is ns:UpdateTrackedItemBuff: its other data comes from the item, not from the
--- player. Trinket, Pot, Lust and class-buff reminders still get no Edit entry (54-CONTEXT "Entry
--- point"). Names USER_REMINDER directly rather than ns.REMINDER_KINDS on purpose: the built-in
--- ns.KIND.META_REMINDER (Phase 57.4) is a reminder but is not editable -- its data comes from the
--- class-buff table. Read off the entry's own kind field, never inferred from the key's shape.
+-- player. A class-buff reminder (ns.KIND.META_REMINDER, Phase 57.4) opens a lead-time-only edit
+-- (Phase 99, LEAD-01) whose commit is ns:UpdateMetaReminderLead: every other field of it still
+-- comes from the class-buff table. Only a non-orphan one with a duration above 0 qualifies: an
+-- orphan's def is gone, and a permanent aura (duration 0) has no lead window. Trinket, Pot and
+-- Lust still get no Edit entry (54-CONTEXT "Entry point"). Names USER_REMINDER directly rather
+-- than ns.REMINDER_KINDS on purpose, so the built-in reminder never reaches the full edit. Read
+-- off the entry's own kind field, never inferred from the key's shape.
 -- Exactly three callers: the CDMTab.lua right-click menu, CDMTab.lua dialog.OpenForEdit, and
--- ns:UpdateTrackedBuff, which routes a bag item to the buff-only path before any spell-keyed
--- logic. Nil-safe.
+-- ns:UpdateTrackedBuff, which routes a bag item to the buff-only path and a class-buff reminder
+-- to the lead-only path before any spell-keyed logic. Nil-safe.
 -- Review 80 IN-04: since Phase 80 a built-in class-buff reminder carries up to 18 "Also satisfied
 -- by" IDs (the Forever blessings), while the edit dialog's ns:ParseSpellIDList rejects more than
--- MAX_CAST_RULE_IDS (8, CDMTab.lua). Making a built-in editable, or copying one into a user
--- reminder, needs that cap raised first.
+-- MAX_CAST_RULE_IDS (8, CDMTab.lua). The lead-only edit never reads or validates its
+-- alternatives; a future full edit of a built-in, or a copy into a user reminder, needs that cap
+-- raised first.
 function ns:IsEditableTracker(entry)
 	if entry == nil then
 		return false
@@ -1049,6 +1056,12 @@ function ns:IsEditableTracker(entry)
 		or kind == ns.KIND.USER_CD
 		or kind == ns.KIND.USER_REMINDER
 		or ns:IsBagItemEntry(entry)
+		or (
+			kind == ns.KIND.META_REMINDER
+			and not ns:IsOrphanMetaReminder(entry)
+			and type(entry.duration) == "number"
+			and entry.duration > 0
+		)
 end
 
 -- The key of an existing tracker already occupying spellID's slot within kind's namespace, or
@@ -1400,6 +1413,55 @@ function ns:UpdateTrackedItemBuff(key, fields, fieldKeys)
 	return true, key
 end
 
+-- Phase 99 (LEAD-01): the lead-only commit for a class-buff reminder, shaped like
+-- ns:UpdateTrackedItemBuff. It writes one key, entry.leadTime, and only when fieldKeys lists it
+-- as read (the dialog's "not read means not written" contract). Never writes the duration,
+-- alternatives, cast ID, kind, key or label, never re-keys and never converts the built-in into a
+-- user kind: everything else still comes from the class-buff table (ns:ApplyMetaReminderDef,
+-- which leaves leadTime alone). A lead longer than the duration is refused, not clamped; the
+-- bound is lead > duration + ns.REMINDER_LEAD_EPSILON, so a lead equal to the duration (the
+-- default for any duration of 1s or less) is accepted, including when the dialog rounded it.
+-- Returns true, key on success or false, reason on refusal -- a refusal never writes anything.
+function ns:UpdateMetaReminderLead(key, fields, fieldKeys)
+	local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
+	if not entry then
+		return false, "This tracker no longer exists"
+	end
+	if entry.trackerType ~= ns.KIND.META_REMINDER or ns:IsOrphanMetaReminder(entry) then
+		return false, "This tracker cannot be edited"
+	end
+	if type(fields) ~= "table" then
+		return false, "This tracker cannot be edited"
+	end
+
+	-- Edit-time only, so a plain boolean, no table.
+	local readLead = false
+	if type(fieldKeys) == "table" then
+		for _, k in ipairs(fieldKeys) do
+			if k == "leadTime" then
+				readLead = true
+			end
+		end
+	end
+	if readLead then
+		local lead = fields.leadTime
+		if not (type(lead) == "number" and lead > 0) then
+			return false, "Enter a lead time"
+		end
+		if type(entry.duration) == "number" and lead > entry.duration + ns.REMINDER_LEAD_EPSILON then
+			return false, "Lead time cannot be longer than Duration"
+		end
+		entry.leadTime = lead
+	end
+
+	local detail = "reminder"
+	if entry.leadTime ~= nil then
+		detail = "reminder, lead " .. tostring(entry.leadTime) .. "s"
+	end
+	ns:FinishTrackerEdit(key, entry, tostring(entry.label or key), detail)
+	return true, key
+end
+
 -- Phase 74: an edit applies to a cooldown slot's running buff (a userCd or a bag item). Shared by
 -- ns:UpdateTrackedBuff and ns:UpdateTrackedItemBuff. Turning the buff off ends a running buff, so
 -- "off has no effect" holds at once. A changed buff Duration ends it too (the next cast starts it
@@ -1478,6 +1540,10 @@ function ns:UpdateTrackedBuff(oldKey, spellID, duration, fields, fieldKeys)
 	-- re-key it. It takes the buff-only commit instead; the CDMTab confirm handler needs no branch.
 	if ns:IsBagItemEntry(entry) then
 		return ns:UpdateTrackedItemBuff(oldKey, fields, fieldKeys)
+	end
+	-- Phase 99: a class-buff reminder edits its lead time only; the dialog sends no spell ID for it.
+	if entry.trackerType == ns.KIND.META_REMINDER then
+		return ns:UpdateMetaReminderLead(oldKey, fields, fieldKeys)
 	end
 	if type(spellID) ~= "number" or spellID <= 0 then
 		return false, "Invalid spell ID"
@@ -1809,26 +1875,56 @@ end
 -- false = present, unknown or its timer running, so it hides. Phase 57.2-05: a running timer
 -- means the buff is up, so the reminder hides while it runs -- except in its last stretch:
 -- REMINDER_LEAD_FRACTION of the buff's duration, never less than REMINDER_LEAD_MIN seconds (user
--- request, 2026-09-30). Inside that window the gate is true while the timer still runs, so
+-- request, 2026-09-30) and, since Phase 99, never more than the duration itself. Inside that window the gate is true while the timer still runs, so
 -- Display draws the reminder through its live-timer branch: the buff's own remaining time, as
 -- a sweep and countdown, on a clickable reminder. The timer's duration is the aura's real one
 -- whenever ns:RefreshAuraStates could read it (57.2-05 sync), the typed one otherwise. An
 -- duration-less timer has no end to lead, so it keeps the reminder hidden.
+-- Phase 99 (LEAD-02): the lead is the entry's saved leadTime when it holds a positive number,
+-- else the default above (ns:DefaultReminderLead, shared with the tracker dialog's pre-fill). A
+-- never-edited reminder keeps leadTime nil and therefore today's behaviour; nothing here writes
+-- the entry, so the default is never saved from a read.
 -- Allocation-free: no aura read, two hash lookups, one GetTime only while a timer runs.
 local REMINDER_LEAD_FRACTION = 0.1
 local REMINDER_LEAD_MIN = 1
 
+-- Phase 99 (WR-03): the one tolerance for "lead time longer than Duration", used by
+-- ns:UpdateMetaReminderLead here and the tracker dialog's lead time validate in CDMTab.lua (read
+-- through ns at call time). Half of FormatDuration's last "%.4f" digit, so a default lead the
+-- dialog shows rounded up (0.99999 shown as "1") still reads back within bounds.
+ns.REMINDER_LEAD_EPSILON = 5e-5
+
+-- Phase 99: the default lead for a reminder with no saved leadTime. On ns because CDMTab.lua's
+-- dialog pre-fills the lead time field with it. Callers pass a positive number.
+function ns:DefaultReminderLead(duration)
+	local lead = duration * REMINDER_LEAD_FRACTION
+	if lead < REMINDER_LEAD_MIN then
+		lead = REMINDER_LEAD_MIN
+	end
+	-- Never longer than the duration, so with ns.REMINDER_LEAD_EPSILON absorbing the dialog's
+	-- 4-decimal rounding, the dialog never refuses its own default for a sub-second Duration.
+	-- A running timer's remaining time never exceeds its duration, so this changes nothing in
+	-- the gate.
+	if lead > duration then
+		lead = duration
+	end
+	return lead
+end
+
 -- True while a running reminder timer is inside its lead window. The one definition both
 -- ns:ReminderGate (shows the reminder) and ns:GetActiveTimers (hands the timer to Display, so the
--- icon carries its sweep and countdown) ask, so the two cannot disagree.
-function ns:ReminderInLead(timer, now)
+-- icon carries its sweep and countdown) ask, so the two cannot disagree. entry is the reminder's
+-- saved tracker; its leadTime is read per call (never cached on the timer, so an edit applies
+-- to a running timer) and type-checked before any compare, so a malformed saved value falls
+-- back to the default instead of raising.
+function ns:ReminderInLead(timer, now, entry)
 	local duration = timer.duration
 	if not duration or duration <= 0 then
 		return false
 	end
-	local lead = duration * REMINDER_LEAD_FRACTION
-	if lead < REMINDER_LEAD_MIN then
-		lead = REMINDER_LEAD_MIN
+	local lead = entry and entry.leadTime
+	if type(lead) ~= "number" or lead <= 0 then
+		lead = ns:DefaultReminderLead(duration)
 	end
 	return timer.expiresAt - now <= lead
 end
@@ -1841,7 +1937,7 @@ function ns:ReminderGate(key, entry)
 	if timer == nil then
 		return ns.auraState[key] == false
 	end
-	return ns:ReminderInLead(timer, GetTime())
+	return ns:ReminderInLead(timer, GetTime(), entry)
 end
 
 -- Phase 57 DTRK-03: true when any reminder filed in that container must draw (a missing buff

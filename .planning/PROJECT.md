@@ -10,10 +10,77 @@ Players can see countdown timers for buffs/cooldowns that the game no longer sur
 
 ## Next Milestone
 
-Not defined yet. Start it with `/gsd-new-milestone`; phase numbering continues at 94, and the
-roadmap ends with a Release Review phase (Milestone Close-out). Open candidates are in the ROADMAP
-Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28, 999.29), plus community feedback on the
-untested v0.5.6 and v0.5.7 Forever and retail rows.
+Not started. Open candidates are in the ROADMAP Backlog (999.11, 999.15, 999.16, 999.19, 999.27,
+999.28, 999.35), plus community feedback on the untested v0.6.0 procs and reminder lead time.
+
+<details>
+<summary>v0.6.0 Proc Overlay and Meta Tracker improvements — SHIPPED 2026-12-01</summary>
+
+10 phases (94-103), 21 plans, 28/28 requirements. Proc overlays on both clients with Forever
+Suggested procs, Forever stack numbers and potion-family trackers, reminder lead time, and meta
+tracker banners and tooltips. The testing pass added rotation, the liquid drain, Fingers of Frost's
+stack split, learned non-stacking auras, three more potion families and the unknown rules.
+Archives: [`milestones/v0.6.0-ROADMAP.md`](milestones/v0.6.0-ROADMAP.md) and
+[`milestones/v0.6.0-REQUIREMENTS.md`](milestones/v0.6.0-REQUIREMENTS.md). Kickoff notes follow.
+
+**Goal:** Show procs as Blizzard-style screen overlays, make TBT's meta trackers recognisable, and
+round off reminders, Forever potions and Forever stack counts.
+
+**Kickoff (user, 2026-11-30).** Phases start at **94**. Branch
+`milestone/v0.6.0-proc-overlay-meta-trackers`, cut from `topic/dev` (`acde475`), which carries the
+pre-milestone work: backlog intake 999.30-999.34, the meta banner art and preview, the single
+probe and its findings (`.planning/research/PROC-STACKS-PROBE.md`). The squash merge to `main` at
+close carries all of it. Closes with cleanup, the user's in-game pass, then Release Review.
+
+**Target features:**
+
+- **Proc Overlays (999.30), a new TBT tab "Overlays"** in the CDM settings window. Tab icon: the
+  reminder bell turned upside down until the user's own art lands before the milestone closes.
+  - Shown while the **CDM has the aura up**: presence from the CDM item frame's fields, drain from
+    `StatusBar:SetMinMaxValues(t0, secret expirationTime)` (proved in combat on Forever).
+  - **Suggested (Forever only, for now):** each class's known procs that exist on Forever, looking
+    exactly like Blizzard's version (texture, position, size, colour), e.g. Mage Clearcasting and
+    Druid Omen of Clarity. **Which procs exist on Forever, and their retail-style presentation,
+    is researched inside the overlay phase, not at kickoff (user, 2026-11-30).** Art ships only
+    for those procs, taken from the SpellActivationOverlay addon (Blizzard's retail BLPs; Forever
+    has none: `IconAlert` resolves, `Arcane_Missiles` does not).
+  - **Custom overlays, both clients:** created like buff trackers, but drawn as overlay art.
+    CDM-driven (the buff must be in the CDM). The user picks art, colour, size and position, for
+    suggested and custom overlays alike.
+  - **Duration indicator:** none, down, up, left or right, per overlay.
+  - **Retail:** the same tab with no suggestions.
+- **Forever stack counter (999.27 as reframed by the user):** stack numbers drawn over Blizzard's
+  buff icons in Merge Mode, Forever only, because Forever's CDM does not draw them. Fed by writing
+  the CDM's secret `auraDataCached.applications` into a TBT FontString. Stacking buffs show 1 or
+  more; a "0" on non-stacking buffs is acceptable, with presentation refined at review. The
+  original 999.27 charge-count bug stays in the backlog.
+- **Meta tracker identity (999.33 plus the user's tooltip ask):**
+  - A meta tracker is **anything placed from Suggested** (Lust, Trinket, Pot, the new potions,
+    bag-item trackers, class-buff reminders, suggested overlays). Typed-in trackers never are.
+  - The TBT banner is drawn on meta trackers' tiles in the CDM tab only, never on user-created
+    ones and never on the on-screen display. The current art stays until the user redraws it.
+  - Every meta tracker tooltip opens with `TBT Meta Tracker: <name>` and one short line saying
+    what it tracks, then any extra info (IDs and so on). Lust on retail included. Short and direct.
+- **Reminder lead time (999.31):** set per reminder, meta reminders included, typed like
+  durations (`30`, `45s`, `2m`). The default shows 10% of the buff's duration, as today. A meta
+  reminder deleted and re-dragged from Suggested starts again from the defaults.
+- **Forever potion meta-trackers (999.32):** Health, Mana and Rejuvenation. Each shows the best
+  usable rank in the bags and its count, plus the shared potion cooldown; with none in the bags
+  the tile stays, desaturated, with a count of 0.
+- **Suggested hides tracked reminders (999.34)**, as the item catalogue already does. Reverses the
+  Phase 57.4 choice.
+
+**Scope rule:** nothing works differently from today except what is listed above.
+
+</details>
+
+<details>
+<summary>Earlier "Next Milestone" note (2026-11-30)</summary>
+
+Open candidates were in the ROADMAP Backlog (999.11, 999.15, 999.16, 999.19, 999.27, 999.28,
+999.30-999.34), plus community feedback on the untested v0.5.6 and v0.5.7 Forever and retail rows.
+
+</details>
 
 <details>
 <summary>v0.5.8 Headmaster's Charge reminder — SHIPPED 2026-11-26</summary>
@@ -578,21 +645,29 @@ Recorded so they are not lost now that v0.4.0 has absorbed the rest of the backl
 - Forever Well-Rested reminder: offered while the Cozy Sleeping Bag is in the bags (`offerItem`), loaded on every Forever character once placed, a click uses the bag and does nothing without it — v0.5.7 Phase 86 (SBAG-01..04), verified in game
 - One reminder per paladin aura on Forever (six) and retail (three), each client one group, no shared IDs — v0.5.7 Phase 87 (PAURA-01..04, DOC-08)
 - One reminder per Forever hunter aspect, any aspect at any rank hides all — v0.5.7 Phase 87.1 (HASP-01, HASP-02)
-- Forever Headmaster's Charge reminder: offered while the staff is equipped (`offerSlot`), loaded on every Forever character once placed, a click uses slot 16 only while the staff is there — v0.5.8 Phase 90 (HCHG-01..04, DOC-09), verified in game
+- Forever Headmaster's Charge reminder: offered while the staff is equipped (`offerSlot`), loaded on every Forever character once placed, a click uses slot 16 only while the staff is there — v0.5.8 Phase 90 (HCHG-01..04, DOC-09), verified in game; since v0.6.0 loaded only while the staff is equipped
+- Overlays tab: CDM-driven screen overlays on both clients, with art, colour, size, position, rotation, a duration drain, a preview and an optional hide-the-buff (Merge Mode); unknown overlays (CDM `isKnown`, or another class's proc row) never drawn — v0.6.0 Phases 94-95, 102 (PROC-01..07, PROC-10, PROC-11), verified in game on Forever and retail
+- Forever Suggested class procs with SpellActivationOverlay art; Fingers of Frost's second side shows only at two charges — v0.6.0 Phase 96, 102 (PROC-08, PROC-09); mage and druid verified, six classes untested
+- Forever stack numbers in Merge Mode, non-stacking auras learned out of combat and hidden — v0.6.0 Phase 97, 102 (STACK-01..03), verified in game
+- Forever potion-family trackers (Health, Mana, Rejuvenation, Discolored, Healthstone, Mana Gem): best usable rank, count, shared cooldown — v0.6.0 Phase 98, 102 (FPOT-01..04), verified in game
+- Per-reminder lead time; Suggested hides class-buff reminders already tracked — v0.6.0 Phase 99 (LEAD-01..03, SUG-03), shipped untested in game
+- Meta tracker identity: user-drawn banners on meta tiles (meta and item variants), `TBT Meta Tracker:` tooltips — v0.6.0 Phase 100, 103 (MTRK-01, MTRK-02, ART-01), verified in game
 
 ### Active
 
-None until the next milestone. Earlier milestones' requirements are archived under
-`.planning/milestones/`.
+No milestone in progress. Every milestone's requirements are archived under
+`.planning/milestones/` (v0.6.0 is the latest).
 
-Still open in the backlog:
+Still open in the backlog (999.30-999.34 shipped in v0.6.0):
 
 - **999.11, 999.15, 999.16** — see the ROADMAP Backlog.
-- **999.19** — stack count on custom trackers' buff icons (61-HUMAN-UAT #2 waits on it).
+- **999.19** — stack count on custom trackers' buff icons, Forever only (61-HUMAN-UAT #2 waits on it).
 - **999.27** — custom cooldown trackers keep a stale charge count after a spec change.
 - **999.28** — one aura pass for buffs, reminders and cooldown buffs, with a buff option (on for new
   buffs, off for existing ones and debuffs) to take presence and duration from the game.
-- **999.29** — weapon enchant reminders (shaman imbues, rogue poisons, oils).
+- **999.35** — README update (and screenshots) for the v0.6.0 features, deferred at its Release Review.
+
+999.29 (weapon enchant reminders) was closed as fixed on 2026-11-30.
 
 ## Current State
 
@@ -602,7 +677,9 @@ Still open in the backlog:
 
 **v0.5.5 Fresh-login buff time fix (outside GSD, 2026-10-27)** — a buff already up at a fresh login (a flask with 40m left) showed its whole duration ("1h", or "2h" when stacked) until renewed, and following the aura through an engineering extension did not help. Found with a state dump that ran automatically 5s after login: the timer was right (2041s left), but the icon's countdown frame held a start 4,293,145s ahead. `GetTime()` counts from the client's launch, so a buff applied before it has a negative start once synced to the aura, and `SetCooldown` stores the start as unsigned milliseconds (a wrap to ~49.7 days). A `/reload` keeps `GetTime()` counting, which is why only a fresh login showed it. This was also the real cause of v0.5.4's "2h"; v0.5.4's rounding explanation was wrong. Fix: `SetTimerSweep` in `Display.lua` uses `SetCooldownFromExpirationTime`, with a clamp-at-zero fallback where the method is missing.
 
-**v0.5.8 Headmaster's Charge reminder shipped 2026-11-26** — 4 phases (90-93), 1 plan, 8/8 requirements, verified in game on Forever. The first Release Review: CHANGELOG drafted and reviewed by the user on the branch. Squash-merged to `main`; tagged and pushed with `release.bat 0.5.8` at the user's request. See [`milestones/v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md).
+**v0.6.0 Proc Overlay and Meta Tracker improvements shipped 2026-12-01** — 10 phases (94-103), 21 plans, 28/28 requirements. Overlays, stacks, potion families, banners and tooltips verified in game by the user (overlays on retail too, in raids); reminder lead time and six classes' procs ship untested by user decision. CHANGELOG reviewed by the user; README deferred to 999.35. Squash-merged to `main`; tagged and pushed with `release.bat 0.6.0` at the user's request. See [`milestones/v0.6.0-ROADMAP.md`](milestones/v0.6.0-ROADMAP.md).
+
+**Earlier —** **v0.5.8 Headmaster's Charge reminder shipped 2026-11-26** — 4 phases (90-93), 1 plan, 8/8 requirements, verified in game on Forever. The first Release Review: CHANGELOG drafted and reviewed by the user on the branch. Squash-merged to `main`; tagged and pushed with `release.bat 0.5.8` at the user's request. See [`milestones/v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md).
 
 **Earlier —** **v0.5.7 Sleeping bag and some more shipped 2026-11-10** — 5 phases (86, 87, 87.1, 88, 89), 4 plans, 13/13 requirements. The sleeping bag reminder verified in game on Forever; the paladin aura and hunter aspect rows ship on community feedback. Squash-merged to `main`; CHANGELOG, release and tag by the user. See [`milestones/v0.5.7-ROADMAP.md`](milestones/v0.5.7-ROADMAP.md).
 
@@ -708,6 +785,9 @@ client-side bug — see Context.
 | Forms and stances are not reminders | Shadowform, like a druid form or a warrior stance, is toggled on purpose, so a "missing" icon is noise | Decided 2026-11-09 by the user (Phase 85); Shadowform dropped |
 | A cooldown's buff has no "End when the aura is lost" opt-out | A buff that never lands readably (wrong Aura ID, ally-targeted) ending the timer is for the user to fix in the Aura ID box | Decided 2026-10-22 (Phase 74 review WR-02); also covers the read-sync shortening a timer (v0.5.3 audit warning 2). ✓ Shipped v0.5.3 |
 | README and CHANGELOG drafted by agents in a closing Release Review phase, reviewed by the user as its last step | Mirrors TerribleGroupFinder's setup. Before this the user wrote each CHANGELOG entry on `main` after the squash-merge and the README was refreshed ad hoc; now both land in the milestone's squash commit, already reviewed. The user stays the owner: they rewrite either file as they see fit | Decided 2026-11-26 by the user. See Milestone Close-out. ✓ First run v0.5.8 |
+| Secret values drive geometry, never comparisons | The overlay drain and Fingers of Frost's stack split pass the secret expiration or count straight to a StatusBar and clip art against its fill; no arithmetic or comparison on a secret | Decided 2026-12-01 (v0.6.0 Phase 102). ✓ Shipped v0.6.0, verified in combat on Forever |
+| "Can't be known" is unknown | An overlay for another class's proc, a Mana Gem family on a non-mage and Headmaster's Charge without the staff equipped are unknown: never drawn, greyed or hidden per Show Unlearned | Decided 2026-12-01 by the user (v0.6.0 Phase 102); replaces HCHG-03's load-everywhere. ✓ Shipped v0.6.0 |
+| Stack counts are learned, not known | No API says whether an aura stacks; a readable count out of combat is remembered per cooldownID (`auraStacks`), and a /reload in combat may show 0 until seen again | Decided 2026-12-01 by the user (v0.6.0 Phase 102). ✓ Shipped v0.6.0, verified in game |
 | An equipped weapon's reminder is offered while equipped and its click uses the slot, never the item | `/use item:<id>` on an unequipped weapon equips it; `item = "16"` resolves to `UseInventoryItem(16)` (retail and Forever secure templates) | Decided 2026-11-26 by the user (v0.5.8 kickoff). `offerSlot` on the row; no overlay while the staff is elsewhere. ✓ Shipped v0.5.8, verified in game |
 
 ## Milestone Close-out
@@ -768,4 +848,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-26 after the v0.5.8 Headmaster's Charge reminder milestone*
+*Last updated: 2026-12-01 after the v0.6.0 Proc Overlay and Meta Tracker improvements milestone*

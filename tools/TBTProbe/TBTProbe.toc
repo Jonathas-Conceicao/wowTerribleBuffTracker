@@ -4,6 +4,6 @@
 ## Author: TerribleBuffTracker
 ## Version: dev
 ## AllowLoadGameType: standard, camelot
+## SavedVariables: TBTProcProbeLogDB
 
-Probe.lua
-DurationProbe.lua
+ProcProbe.lua

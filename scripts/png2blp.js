@@ -148,6 +148,21 @@ function toBgra(img) {
 	return out;
 }
 
+// Pads an image whose sides are not powers of two up to the next power of two with transparent
+// pixels to the right and below, so the art keeps its pixel grid instead of being resampled. The
+// art stays anchored top-left, and the caller crops it back with
+// SetTexCoord(0, w / paddedW, 0, h / paddedH); the conversion log prints those two ratios.
+// Images that are already powers of two pass through untouched.
+function padToPow2(img) {
+	const next = (n) => 1 << Math.ceil(Math.log2(n));
+	const w = next(img.w);
+	const h = next(img.h);
+	if (w === img.w && h === img.h) return img;
+	const rgba = Buffer.alloc(w * h * 4); // zero = transparent black
+	for (let y = 0; y < img.h; y++) img.rgba.copy(rgba, y * w * 4, y * img.w * 4, (y + 1) * img.w * 4);
+	return { w, h, rgba, srcW: img.w, srcH: img.h };
+}
+
 function writeBlp(img, file) {
 	const isPow2 = (n) => n > 0 && (n & (n - 1)) === 0;
 	if (!isPow2(img.w) || !isPow2(img.h)) fail(file + ": " + img.w + "x" + img.h + " is not a power of two");
@@ -183,20 +198,46 @@ const inputs = process.argv.length > 2
 	: fs.readdirSync(srcDir).filter((f) => /\.png$/i.test(f)).map((f) => path.join(srcDir, f));
 if (inputs.length === 0) fail("no PNGs found in " + srcDir);
 
+// Blizzard's retail spell-activation overlay BLPs, as redistributed by SpellActivationOverlay
+// (MIT, https://github.com/ennvina/spellactivationoverlay). They ship byte-identical with no PNG
+// source and are never generated here: no warning for them, and no PNG may overwrite one.
+// scripts/overlay-art-check.js proves this list equals the shipped overlay_ BLPs.
+const SOURCELESS_BLPS = new Set([
+	"overlay_genericarc_05",
+	"overlay_arcane_missiles",
+	"overlay_frozen_fingers",
+	"overlay_hot_streak",
+	"overlay_natures_grace",
+	"overlay_serendipity",
+	"overlay_raging_blow",
+	"overlay_daybreak",
+	"overlay_white_tiger",
+	"overlay_maelstrom_weapon",
+	"overlay_nightfall",
+	"overlay_impact",
+	// Retail's Overpowered Missiles texture (FileDataID 6160020), straight from the retail client data.
+	"overlay_overpowered_missiles",
+]);
+
 const outName = (input) => path.basename(input).replace(/\.png$/i, ".blp");
 const seen = new Map();
 for (const input of inputs) {
 	const key = outName(input).toLowerCase();
+	if (SOURCELESS_BLPS.has(key.replace(/\.blp$/, "")))
+		fail(input + " would overwrite " + outName(input) + ", a shipped SpellActivationOverlay BLP with no PNG source");
 	if (seen.has(key)) fail(seen.get(key) + " and " + input + " both write " + outName(input));
 	seen.set(key, input);
 }
 
 fs.mkdirSync(outDir, { recursive: true });
 for (const input of inputs) {
-	const img = decodePng(input);
+	const img = padToPow2(decodePng(input));
 	const out = path.join(outDir, outName(input));
 	const levels = writeBlp(img, out);
-	console.log(path.relative(repo, input) + " -> " + path.relative(repo, out) + " (" + img.w + "x" + img.h + ", " + levels + " mips)");
+	const padNote = img.srcW
+		? ", padded from " + img.srcW + "x" + img.srcH + "; crop with SetTexCoord(0, " + img.srcW / img.w + ", 0, " + img.srcH / img.h + ")"
+		: "";
+	console.log(path.relative(repo, input) + " -> " + path.relative(repo, out) + " (" + img.w + "x" + img.h + ", " + levels + " mips" + padNote + ")");
 }
 
 // A BLP whose PNG was removed or renamed keeps deploying and shipping. Report it; never delete.
@@ -206,6 +247,8 @@ const sources = new Set(
 		.map((f) => f.replace(/\.png$/i, "").toLowerCase()),
 );
 for (const f of fs.readdirSync(outDir)) {
-	if (/\.blp$/i.test(f) && !sources.has(f.replace(/\.blp$/i, "").toLowerCase()))
+	if (!/\.blp$/i.test(f)) continue;
+	const base = f.replace(/\.blp$/i, "").toLowerCase();
+	if (!SOURCELESS_BLPS.has(base) && !sources.has(base))
 		console.warn("WARNING: " + path.join("Media", "Textures", f) + " has no matching PNG in Media/Source");
 }

@@ -599,6 +599,9 @@ function ns:RefreshMergeShownSlots()
 		-- entry's own cdmShown stamp says which ones Blizzard's moved frames are drawing. Nothing
 		-- is drawn from the entry itself, so nothing is drawn twice.
 		local publishWhole = def.cdmCategoryName == "TrackedBuff"
+		-- PROC-11 hides the buff's own icon or bar only: an Essential/Utility cooldown that shares
+		-- the overlay's spell (or lists it as linked) keeps its slot.
+		local buffContainer = publishWhole or def.cdmCategoryName == "TrackedBar"
 
 		if slots and shown and #slots > 0 then
 			wipe(shownCooldownIDs)
@@ -660,7 +663,20 @@ function ns:RefreshMergeShownSlots()
 				entry.cdmFrameVisible = not previewing
 					or (visibleSeen > 0 and visibleCooldownIDs[entry.cooldownID] == true)
 
-				if publishWhole or seen == 0 or shownCooldownIDs[entry.cooldownID] then
+				-- PROC-11: an overlay that hides its buff's icon or bar leaves the slot unpublished,
+				-- even for the whole-published Tracked Buffs. Not publishing means no cell is
+				-- attached, so Blizzard's frame goes back to its parked viewer through the existing
+				-- STEAL-15 release path (a plain C SetPoint, the same state as Merge Mode off). The
+				-- frame stays in viewer.itemFramePool, so the overlay's reads keep working. No
+				-- SetAlpha: MergeReanchor rejects it, invisible frames stay hoverable. Never while
+				-- previewing: the user must see the buff to configure it.
+				local hiddenByOverlay = false
+				if not previewing and buffContainer and ns.IsCooldownIDHiddenByOverlay then
+					hiddenByOverlay = ns:IsCooldownIDHiddenByOverlay(entry.cooldownID)
+				end
+				if hiddenByOverlay then
+					entry.cdmShown = false
+				elseif publishWhole or seen == 0 or shownCooldownIDs[entry.cooldownID] then
 					shown[#shown + 1] = entry
 				end
 			end
@@ -684,6 +700,8 @@ function ns:RefreshMergeShownSlots()
 	-- This pass runs deferred on the events Blizzard refreshes its cooldown items on, and that
 	-- refresh re-enables the swipe a Show Timer off container turned off (MergeReanchor.lua).
 	pcall(ns.ReassertMergedSwipe, ns)
+	-- Forever stack counts follow the CDM's refreshed aura cache.
+	pcall(ns.RefreshMergedStacks, ns)
 end
 
 -- Un-suppression state, deliberately independent of TBT's own "Edit Mode active" flag in

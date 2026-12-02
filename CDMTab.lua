@@ -19,14 +19,6 @@ local function TabIcon(name)
 	return TAB_ICON_DIR .. name .. tabIconSuffix
 end
 
--- Description text for meta-buff tiles in the CDM Suggested section (D-06/D-07 Phase 23).
--- Kept CDMTab-local — this is settings UX text, not provider concern.
-local META_DESCRIPTIONS = {
-	[ns.META_KEY.TRINKET] = "Tracks all current season's on-use trinkets",
-	[ns.META_KEY.POT] = "Tracks all current season's damage potions",
-	[ns.META_KEY.LUST] = "Matches all Heroism/Bloodlust effects",
-}
-
 -- Phase 35.1 (CFG-01): the Suggested section's grid reserves its first two slots for the
 -- add (+) square and the gear (config) square, in that order. One constant is the single
 -- source for both squares' layoutIndex and the catalog's starting slot, so adding a third
@@ -50,11 +42,19 @@ local function StartPreview()
 	ns:RefreshTBTSections()
 	ns.configOpen = true
 	ns:StartAllPreviewTimers()
+	-- Phase 95 (PROC-07): overlays preview while the CDM window is open. Guarded so load order
+	-- never matters; overlay keys never enter ns.previewTimers.
+	if ns.SetOverlayPreview then
+		ns:SetOverlayPreview(true)
+	end
 end
 
 local function StopPreview()
 	ns.configOpen = false
 	ns:ClearAllTimers()
+	if ns.SetOverlayPreview then
+		ns:SetOverlayPreview(false)
+	end
 end
 
 -- Phase 46 (ITEM-01/T-46-06): coalesces a BAG_UPDATE burst into at most one item-catalogue
@@ -109,6 +109,12 @@ function ns.RebuildContainerSectionDefs()
 		table.insert(SECTION_DEFS, { key = def.key, title = def.title, category = ns:GetContainerCategory(def) })
 		table.insert(VALID_DROP_SECTIONS, def.key)
 	end
+	-- Phase 94 (PROC-06): the Overlays tab's one active section. It is not an ns.CONTAINERS entry:
+	-- an overlay is drawn around the screen centre and positioned from this tab, never by Edit
+	-- Mode (user decision), so it has no container frame. Nothing here or below looks it up in
+	-- ns.CONTAINERS, and its contents come from ns.db.overlays, never from trackedBuffs.
+	table.insert(SECTION_DEFS, { key = ns.OVERLAY_SECTION_KEY, title = "Overlays", category = ns.OVERLAY_SECTION_KEY })
+	table.insert(VALID_DROP_SECTIONS, ns.OVERLAY_SECTION_KEY)
 	-- "both" means shown under either tab. Not Displayed is the drop target every tab needs,
 	-- and Suggested carries the + and settings squares, which the user asked to reach from
 	-- either tab. Their CONTENTS are still filtered by category in ns:RefreshTBTSections --
@@ -120,7 +126,8 @@ end
 
 ns.RebuildContainerSectionDefs()
 
--- Which tracker category the CDM tab is currently showing: "spells", "buffs" or "reminders".
+-- Which tracker category the CDM tab is currently showing: "spells", "buffs", "reminders" or
+-- "overlays" (ns.OVERLAY_SECTION_KEY, Phase 94; overlays live in ns.db.overlays, not trackedBuffs).
 --
 -- Defaults to "buffs" because every tracker that existed before v0.4.0 is a buff, so a player
 -- who has not touched the new tab finds their own trackers where they left them. Runtime-only:
@@ -145,8 +152,9 @@ local BeginDrag, EndDrag
 -- Create a tracker from a Suggested tile, or move it if one already exists.
 --
 -- Written once and called from both add paths -- the right-click menu and the drag drop --
--- which were the same twenty lines twice over. Three key shapes are recognised: the
--- ns.SUGGESTED_KEYS meta keys, "metaItem:<itemID>" bag items and "metaReminder:<spellID>" class buffs.
+-- which were the same twenty lines twice over. Four key shapes are recognised: the
+-- ns.SUGGESTED_KEYS meta keys, "metaItem:<itemID>" bag items, "metaReminder:<spellID>" class buffs
+-- and, Phase 98, the Forever potion family meta keys (ns.potionFamilyKeySet, empty on retail).
 local function AddSuggestedTracker(key, targetSection)
 	-- Only the tile's own key is ever reused. A built-in tracker never touches a user tracker for
 	-- the same spell (user decision 2026-09-29): a metaItem:X tile creates or moves
@@ -166,7 +174,9 @@ local function AddSuggestedTracker(key, targetSection)
 		metaReminderSpellID = nil
 	end
 	if not itemID and not metaReminderSpellID then
-		local known = false
+		-- Phase 98 (FPOT-04): a potion family key is admitted only where the set has it, which is
+		-- Forever alone; on retail the set is empty and the key is refused below.
+		local known = ns.potionFamilyKeySet[key] == true
 		for _, suggestedKey in ipairs(ns.SUGGESTED_KEYS) do
 			if suggestedKey == key then
 				known = true
@@ -221,6 +231,12 @@ local function AddSuggestedTracker(key, targetSection)
 		-- in the direction that matters most.
 		ns:SeedItemTracker(key, itemID, ns.db.trackedBuffs[key])
 	end
+	-- Phase 98: seeds the picked rank's count and the shared potion cooldown at drop time, so a
+	-- potion drunk moments ago is not dragged in looking ready. itemID and iconOverride stay nil on
+	-- a family entry: the pick is runtime-only, and saving it would make it a bag item.
+	if ns:IsPotionFamilyEntry(ns.db.trackedBuffs[key]) then
+		ns:SeedPotionFamilyTracker(key, ns.db.trackedBuffs[key])
+	end
 
 	-- The pooled proc buffers for the new key, so its first cast allocates nothing (the pool rule).
 	ns:PreallocateProc(key)
@@ -245,6 +261,49 @@ local function AddSuggestedTracker(key, targetSection)
 	end
 end
 
+-- Phase 94 (PROC-06): overlay tile helpers. Declared above CreateIconFrame, the right-click menu,
+-- the drop handler and the listing, which all call them (a file-local declared below its caller
+-- is nil at runtime). One scratch list, wiped and refilled for each listing and each renumber,
+-- and one file-scope comparator, so neither path builds a table or a closure. Every overlay key
+-- is a "userOverlay:<id>" or "metaOverlay:<id>" string, so the key compare is a stable tiebreak.
+local overlayKeyScratch = {}
+
+local function OverlayLayoutOrderLess(a, b)
+	local overlays = ns.db.overlays
+	local orderA = overlays[a].layoutOrder or 0
+	local orderB = overlays[b].layoutOrder or 0
+	if orderA == orderB then
+		return a < b
+	end
+	return orderA < orderB
+end
+
+-- Fills overlayKeyScratch with the overlay keys filed in sectionKey, in tile order.
+local function CollectOverlayKeys(sectionKey)
+	wipe(overlayKeyScratch)
+	for key, entry in pairs(ns.db.overlays) do
+		if entry.section == sectionKey then
+			overlayKeyScratch[#overlayKeyScratch + 1] = key
+		end
+	end
+	table.sort(overlayKeyScratch, OverlayLayoutOrderLess)
+	return overlayKeyScratch
+end
+
+local function RenumberOverlaySection(sectionKey)
+	for i, key in ipairs(CollectOverlayKeys(sectionKey)) do
+		ns:SetOverlayLayoutOrder(key, i)
+	end
+end
+
+-- After any overlay change from this tab: the tiles, then the drawn art. ns:RefreshTBTSections
+-- also restarts every buff preview timer while the CDM window is open (ns.configOpen); that is
+-- cosmetic only, the previews start over and nothing else changes.
+local function RefreshAfterOverlayChange()
+	ns:RefreshTBTSections()
+	ns:RefreshOverlays()
+end
+
 local function CreateIconFrame(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(38, 38)
@@ -257,6 +316,14 @@ local function CreateIconFrame(parent)
 	highlight:SetAllPoints(f)
 	highlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
 	highlight:SetBlendMode("ADD")
+
+	-- The banner marks built-in tracker tiles only: the item banner on a bag-item tracker, the meta
+	-- banner on every other meta tracker. Hidden at creation; ApplyTileBanner picks the art and
+	-- shows it per assignment. Both sources are 64x64, drawn whole over the icon.
+	local banner = f:CreateTexture(nil, "OVERLAY")
+	banner:SetAllPoints(f)
+	banner:Hide()
+	f.Banner = banner
 
 	-- Phase 46 (ITEM-03): charge count, copied field-for-field from Display.lua's
 	-- frame.chargeCount (Phase 38, CD-03) -- itself copied from Blizzard's own
@@ -291,6 +358,42 @@ local function CreateIconFrame(parent)
 			return
 		end
 
+		-- Phase 94: an overlay tile shows its spell (name and ID) and, when no CDM item frame
+		-- tracks it, says so. A second overlay matching a CDM entry another overlay already
+		-- claimed reads as untracked too (first match wins in ProcOverlays.lua); only for that
+		-- overlay does the grey line name the case, rather than leave "add it there" as the only
+		-- advice. A Suggested proc tile (Phase 96) shows the spell alone: those lines describe a
+		-- placed overlay's resolve, and an unplaced key is never resolved, so they would always show.
+		if ns:IsOverlayKey(self.spellID) then
+			local overlayKey = self.spellID
+			local placed = self.sectionName ~= "suggested"
+			-- A greyed (unlearned) tile says why, in the tracker tiles' own words and colour.
+			local unlearned = placed and ns:IsOverlayUnlearned(overlayKey)
+			local warn = placed and not unlearned and not ns:IsOverlayTrackedByCDM(overlayKey)
+			ns:ShowBuffTooltip(self, { spellID = ns:OverlayKeySpellID(overlayKey) }, {
+				showSpellID = true,
+				metaKey = overlayKey,
+				addLines = unlearned
+						and function(tooltip)
+							tooltip:AddLine(ns.LOAD_REASON_UNKNOWN, 1, 0.3, 0.3)
+						end
+					or warn and function(tooltip)
+						tooltip:AddLine("Not tracked by the Cooldown Manager — add it there", RED_FONT_COLOR:GetRGB())
+						if ns:IsOverlayShadowedInCDM(overlayKey) then
+							tooltip:AddLine(
+								"Or another overlay already uses its Cooldown Manager entry",
+								0.6,
+								0.6,
+								0.6,
+								true
+							)
+						end
+					end
+					or nil,
+			})
+			return
+		end
+
 		-- An item tile gets the ITEM's own tooltip, not a spell-shaped one. ns:ShowBuffTooltip
 		-- below is built around SetSpellByID and an item entry carries no spellID at all, so
 		-- routing an item through it yields the "Unknown" fallback -- which is what the CDM tab
@@ -302,18 +405,21 @@ local function CreateIconFrame(parent)
 		-- Covers Suggested and tracked tiles alike: both key on the metaItem:<itemID> shape.
 		local hoveredItemID = ns:ItemKeyItemID(self.spellID)
 		if hoveredItemID then
-			GameTooltip_SetDefaultAnchor(GameTooltip, self)
-			-- Shared with the on-screen icons (Display.lua), including the uncached fallback.
-			ns:SetTooltipItem(hoveredItemID)
-			local heldCount = ns:TrackedItemCount(self.spellID) or ns:ItemCatalogueCount(hoveredItemID)
-			if type(heldCount) == "number" then
-				GameTooltip:AddLine(" ")
-				GameTooltip:AddLine(("In bags: %d"):format(heldCount), 1, 1, 1)
-			end
-			if ns.debugLogging then
-				GameTooltip:AddLine(("itemID %d"):format(hoveredItemID), 0.6, 0.6, 0.6)
-			end
-			GameTooltip:Show()
+			-- A metaItem key is always a meta tracker: the shared meta helper shows the item's own
+			-- tooltip with the TBT block under it. The bag count is added above that block, and is
+			-- added again whenever Blizzard rebuilds the tooltip (an uncached item's data arriving).
+			local itemKey = self.spellID
+			ns:ShowMetaTrackerTooltip(self, itemKey, nil, {
+				addLines = function(tooltip)
+					local heldCount = ns:TrackedItemCount(itemKey) or ns:ItemCatalogueCount(hoveredItemID)
+					if type(heldCount) == "number" then
+						tooltip:AddLine(("In bags: %d"):format(heldCount), 1, 1, 1)
+					end
+					if ns.debugLogging then
+						tooltip:AddLine(("itemID %d"):format(hoveredItemID), 0.6, 0.6, 0.6)
+					end
+				end,
+			})
 			return
 		end
 
@@ -324,15 +430,15 @@ local function CreateIconFrame(parent)
 			-- rather than assuming the key IS a spellID.
 			local fallbackSpellID = ns:SpellKeySpellID(self.spellID)
 			if fallbackSpellID then
-				ns:ShowBuffTooltip(self, { spellID = fallbackSpellID }, {
-					showSpellID = true,
-				})
 				-- Phase 57.3 (LOAD-03): say why a greyed tile is not loaded. Hover-time only.
 				local reason = ns:TrackerLoadReason(self.spellID)
-				if reason then
-					GameTooltip:AddLine(reason, 1, 0.3, 0.3)
-					GameTooltip:Show()
-				end
+				ns:ShowBuffTooltip(self, { spellID = fallbackSpellID }, {
+					showSpellID = true,
+					metaKey = self.spellID,
+					addLines = reason and function(tooltip)
+						tooltip:AddLine(reason, 1, 0.3, 0.3)
+					end or nil,
+				})
 			end
 			return
 		end
@@ -350,25 +456,19 @@ local function CreateIconFrame(parent)
 			spellID = info.spellID,
 			label = (entry and entry.label) or info.label,
 			duration = duration,
+			key = self.spellID,
 		}
 
-		-- A provider-owned constant array (never rebuilt per hover) wins over the static
-		-- single-line wrap below with no per-hover table construction; passed by reference,
-		-- not wrapped again.
-		local description = META_DESCRIPTIONS[self.spellID]
-		local extraLines = info.descriptionLines or (description and { description }) or nil
-		ns:ShowBuffTooltip(self, proc, {
-			showSpellID = type(info.spellID) == "number",
-			showDuration = duration ~= nil,
-			extraLines = extraLines,
-		})
 		-- Phase 57.3 (LOAD-03): say why a greyed tile is not loaded (not known, or Load is Never),
 		-- so a tracker that went grey after the update explains itself. Hover-time only.
 		local reason = ns:TrackerLoadReason(self.spellID)
-		if reason then
-			GameTooltip:AddLine(reason, 1, 0.3, 0.3)
-			GameTooltip:Show()
-		end
+		ns:ShowBuffTooltip(self, proc, {
+			showSpellID = type(info.spellID) == "number",
+			showDuration = duration ~= nil,
+			addLines = reason and function(tooltip)
+				tooltip:AddLine(reason, 1, 0.3, 0.3)
+			end or nil,
+		})
 	end)
 
 	f:SetScript("OnLeave", function()
@@ -378,6 +478,19 @@ local function CreateIconFrame(parent)
 	f:SetScript("OnMouseUp", function(self, button, upInside)
 		if button == "RightButton" and upInside then
 			local sectionName = self.sectionName
+			-- Phase 96 (PROC-08): a Suggested Forever proc tile offers "Add to Overlays" only (no
+			-- Remove, D-08; the tracker Suggested menu likewise never offers Not Displayed). The
+			-- button acts on the key captured when the menu opened, never on self.spellID (pooled).
+			if sectionName == "suggested" and ns:IsOverlayKey(self.spellID) then
+				MenuUtil.CreateContextMenu(self, function(_owner, rootDescription)
+					local overlayKey = self.spellID
+					rootDescription:CreateButton("Add to Overlays", function()
+						ns:AddSuggestedOverlay(overlayKey, ns.OVERLAY_SECTION_KEY)
+						RefreshAfterOverlayChange()
+					end)
+				end)
+				return
+			end
 			if sectionName == "suggested" then
 				-- D-08: Special menu for suggested items — one Add to <container> per registry
 				-- def, no Remove.
@@ -399,6 +512,36 @@ local function CreateIconFrame(parent)
 						end
 					end
 					-- D-08: No "Remove" option for suggested items
+				end)
+				return
+			end
+			-- Phase 94 (PROC-06): an overlay moves between Overlays and Not Displayed only, or is
+			-- removed, or edited (Phase 95, the tracker edit flow). Like the tracker menu below,
+			-- every button acts on the key the menu was opened for, never on self.spellID.
+			if ns:IsOverlayKey(self.spellID) then
+				MenuUtil.CreateContextMenu(self, function(_owner, rootDescription)
+					local overlayKey = self.spellID
+					-- Reached through the ns field, like the tracker Edit below.
+					rootDescription:CreateButton("Edit", function()
+						ns.tbtAddDialog.OpenForEdit(overlayKey)
+					end)
+					if sectionName ~= ns.OVERLAY_SECTION_KEY then
+						rootDescription:CreateButton("Move to Overlays", function()
+							ns:SetOverlaySection(overlayKey, ns.OVERLAY_SECTION_KEY)
+							RefreshAfterOverlayChange()
+						end)
+					end
+					if sectionName ~= "hidden" then
+						rootDescription:CreateButton("Move to Not Displayed", function()
+							ns:SetOverlaySection(overlayKey, "hidden")
+							RefreshAfterOverlayChange()
+						end)
+					end
+					rootDescription:CreateDivider()
+					rootDescription:CreateButton("Remove", function()
+						ns:RemoveOverlay(overlayKey)
+						RefreshAfterOverlayChange()
+					end)
 				end)
 				return
 			end
@@ -431,8 +574,9 @@ local function CreateIconFrame(parent)
 					end)
 				end
 				-- userBuff, userCd, userReminder (EDIT-01, Phase 57.2) and, since Phase 76, a bag
-				-- item moved out of Suggested (BUFFCD-05, a buff-only edit) get Edit; Lust, trinket,
-				-- pot and class-buff reminders do not. A Suggested tile never reaches this menu: the
+				-- item moved out of Suggested (BUFFCD-05, a buff-only edit) get Edit, and since Phase
+				-- 99 (LEAD-01) so does a class-buff reminder with a duration (a lead-time-only
+				-- edit); Lust, trinket and pot do not. A Suggested tile never reaches this menu: the
 				-- sectionName == "suggested" branch above builds its own menu and returns first
 				-- (BUFFCD-06).
 				-- Reached through the ns field, not a file-local -- CreateIconFrame is declared
@@ -663,7 +807,10 @@ BeginDrag = function(iconFrame)
 	-- is a tracker KEY, not necessarily a spellID, so the bare-icon fallback goes through the
 	-- parser instead of assuming the key IS a spellID.
 	local ghostInfo = ns:GetDisplayInfoForKey(iconFrame.spellID)
-	local ghostIconID = (ghostInfo and ghostInfo.icon) or ns:GetSpellIcon(ns:SpellKeySpellID(iconFrame.spellID))
+	-- An overlay key has no display info and is not spell-shaped (Phase 94); its own parser names
+	-- the spell, and for every other key it answers nil, leaving the tracker lookup as it was.
+	local ghostIconID = (ghostInfo and ghostInfo.icon)
+		or ns:GetSpellIcon(ns:SpellKeySpellID(iconFrame.spellID) or ns:OverlayKeySpellID(iconFrame.spellID))
 	ghost.Icon:SetTexture(ghostIconID)
 	ghost:Show()
 
@@ -732,6 +879,62 @@ local function GetDropLayoutOrder(sectionKey)
 	end
 end
 
+-- The overlay twin of EndDrag's commit branch. Only the Overlays section and Not Displayed are
+-- targets (ns:SetOverlaySection refuses anything else as well); any other result cancels.
+local function CommitOverlayDrop(key, originalSection, result)
+	if not (ns.db and ns.db.overlays and ns.db.overlays[key]) then
+		return
+	end
+	if result == "delete" then
+		ns:RemoveOverlay(key)
+	elseif result == ns.OVERLAY_SECTION_KEY or result == "hidden" then
+		-- Read from the tiles before anything moves, as the tracker path does. The drop order is
+		-- a tile index, so the target is renumbered 1..N in tile order first, while it still
+		-- holds exactly the tiles that index counted (the dragged one only on a same-section
+		-- drop); a gap left by an earlier move can then never misplace the drop.
+		local dropOrder = GetDropLayoutOrder(result)
+		if dropOrder then
+			RenumberOverlaySection(result)
+		end
+		if result ~= originalSection then
+			ns:SetOverlaySection(key, result)
+		end
+		if dropOrder then
+			ns:SetOverlayLayoutOrder(key, dropOrder)
+			RenumberOverlaySection(result)
+		end
+	else
+		return
+	end
+	RefreshAfterOverlayChange()
+	PlaySound(SOUNDKIT.UI_CURSOR_DROP_OBJECT)
+end
+
+-- Phase 96 (PROC-08): a Suggested Forever proc dropped on Overlays or Not Displayed is placed as a
+-- metaOverlay at the drop position. Any other result (the delete zone, Suggested, a tracker section,
+-- nowhere) cancels: a Suggested tile is a catalogue entry, never a record to delete. Declared above
+-- EndDrag's assignment, its only caller (the upvalue-order trap).
+local function CommitSuggestedOverlayDrop(key, result)
+	if result ~= ns.OVERLAY_SECTION_KEY and result ~= "hidden" then
+		return
+	end
+	-- Same order as CommitOverlayDrop: read the drop index from the tiles, renumber the target
+	-- 1..N so the index is exact, then place and set the order.
+	local dropOrder = GetDropLayoutOrder(result)
+	if dropOrder then
+		RenumberOverlaySection(result)
+	end
+	if not ns:AddSuggestedOverlay(key, result) then
+		return
+	end
+	if dropOrder then
+		ns:SetOverlayLayoutOrder(key, dropOrder)
+		RenumberOverlaySection(result)
+	end
+	RefreshAfterOverlayChange()
+	PlaySound(SOUNDKIT.UI_CURSOR_DROP_OBJECT)
+end
+
 EndDrag = function(commit)
 	if not tbtDragState.active then
 		return
@@ -752,11 +955,25 @@ EndDrag = function(commit)
 
 	if commit then
 		local result = SectionHitTest()
+		-- Phase 94: an overlay key never reaches a tracker path below (T-94-08). The state is
+		-- wiped before the refresh, as on every other committed drop.
+		if ns:IsOverlayKey(tbtDragState.spellID) then
+			local overlayKey, originalSection = tbtDragState.spellID, tbtDragState.originalSection
+			local fromSuggested = tbtDragState.isFromSuggested
+			wipe(tbtDragState)
+			if fromSuggested then
+				CommitSuggestedOverlayDrop(overlayKey, result)
+			else
+				CommitOverlayDrop(overlayKey, originalSection, result)
+			end
+			return
+		end
 		if result == "delete" then
 			-- Phase 57.4 review WR-03: a Suggested tile is a catalogue entry, not a tracker. A
-			-- class-buff tile stays offered once tracked and carries the placed
-			-- tracker's key, so deleting by that key removed the tracker the user placed. A drag
-			-- that started in Suggested cancels here like a drop back on Suggested.
+			-- Cooldowns-tab meta tile (Lust, Trinket, Pot) stays offered once tracked and carries
+			-- the placed tracker's key, so deleting by that key would remove the tracker the user
+			-- placed. A drag that started in Suggested therefore cancels here like a drop back on
+			-- Suggested. (Every Suggested tile leaves Suggested once placed, IsSuggestionPlaced.)
 			if not tbtDragState.isFromSuggested then
 				local spellID = tbtDragState.spellID
 				wipe(tbtDragState)
@@ -880,6 +1097,8 @@ local function BuildTBTSection(parent, def)
 		-- call sites -- each tile loop only needs to Show()/SetText() when a count applies.
 		frame.chargeCount.Current:SetText("")
 		frame.chargeCount:Hide()
+		-- Phase 100 (MTRK-01): a pooled tile never keeps the meta banner of its previous tracker.
+		frame.Banner:Hide()
 	end)
 
 	-- No section-wide highlight — CDM uses a ReorderMarker (insertion line) instead
@@ -918,20 +1137,157 @@ function ns:UpdateScrollChildHeight()
 	ns.tbtScrollChild:SetHeight(total)
 end
 
--- One tile per Suggested key, used by the class-buff tiles (Reminders tab, Phase 57.4). The key is stored opaquely in item.spellID, which every shared
--- handler (drag, tooltip, right-click) reads. Pooled frames must lose a previous tile's grey and
--- count, so both are cleared here.
+-- Tiles are pooled, so the banner is written on every assignment; meta-ness comes from the key's kind.
+-- Toggling the option re-lists TBT's tabs at once, as Blizzard's own refresh does for its tabs.
+-- CVAR_UPDATE fires often: one lower-cased compare, and nothing unless the TBT panel is on screen.
+-- Never mid-drag (the drag owns the panel's OnUpdate); the drop refreshes the sections anyway.
+local unlearnedWatcher = CreateFrame("Frame")
+pcall(unlearnedWatcher.RegisterEvent, unlearnedWatcher, "CVAR_UPDATE")
+unlearnedWatcher:SetScript("OnEvent", function(_, _, name)
+	if not ns:IsShowUnlearnedCVar(name) then
+		return
+	end
+	local panel = ns.tbtPanel
+	if panel and panel:IsShown() and not panel:GetScript("OnUpdate") and ns.RefreshTBTSections then
+		ns:RefreshTBTSections()
+	end
+end)
+
+local META_BANNER = TAB_ICON_DIR .. "meta_banner"
+local ITEM_BANNER = TAB_ICON_DIR .. "item_banner"
+
+local function ApplyTileBanner(item)
+	local isMeta = ns:IsMetaKey(item.spellID)
+	if isMeta then
+		-- A bag item reads "TBT Item Tracker" in its tooltip, so it wears the item banner.
+		item.Banner:SetTexture(ns:ItemKeyItemID(item.spellID) and ITEM_BANNER or META_BANNER)
+	end
+	item.Banner:SetShown(isMeta)
+end
+
+-- One Suggested tile. The key is stored opaquely in item.spellID, which every shared handler (drag,
+-- tooltip, right-click) reads. An overlay key has no display info, so its icon falls back to the
+-- proc spell's own (ns:GetSpellIcon(nil) is 134400 for every other key). The count and grey are
+-- written on every tile, since item frames are pooled and a recycled one must not keep either: a
+-- potion family (Phase 98, FPOT-01/03) shows its picked rank's count and greys at 0; a bag item
+-- shows its bag count (a count the catalogue scan rejected as secret hides it rather than show a
+-- stale one); a provider that reports unsupported greys its tile.
 local function PlaceSuggestedKeyTile(section, key, slot)
 	local item = section.itemPool:Acquire()
 	local info = ns:GetDisplayInfoForKey(key)
 	item.spellID = key
-	item.Icon:SetTexture((info and info.icon) or 134400)
-	item.Icon:SetDesaturated(false)
-	item.chargeCount:Hide()
+	ApplyTileBanner(item)
+	item.Icon:SetTexture((info and info.icon) or ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
+	local count, grey
+	if ns:IsPotionFamilyKey(key) then
+		count = ns:PotionFamilyCount(key)
+		grey = count == 0
+	else
+		local itemID = ns:ItemKeyItemID(key)
+		if itemID then
+			count = ns:ItemCatalogueCount(itemID)
+		end
+		grey = (info and info.unsupported) == true
+	end
+	item.Icon:SetDesaturated(grey)
+	if type(count) == "number" then
+		item.chargeCount.Current:SetText(count)
+		item.chargeCount:Show()
+	else
+		item.chargeCount.Current:SetText("")
+		item.chargeCount:Hide()
+	end
 	item.sectionName = "suggested"
 	item.layoutIndex = slot
 	item:Show()
 	return item
+end
+
+-- The candidate keys each tab's Suggested section offers, in display order, refilled per call
+-- (never reassigned). Each tab only names its candidates here; whether one is already placed is
+-- decided once, by IsSuggestionPlaced in PlaceSuggestedTiles, for every tab alike.
+--   Overlays:  the Forever class procs for the player's class (empty on retail, PROC-10).
+--   Cooldowns: the Forever item families this class can use (potions, healthstones, Mana Gems for
+--              a mage; none on retail, FPOT-04), then the bag-derived
+--              item catalogue (ns:RefreshItemCatalogue's cache; no C_Item call on this path).
+--   Reminders: the class buffs this character knows, for this client (MREM-02).
+--   Buffs:     the built-in catalogue (Lust, Trinket, Pot), skipping a provider none of whose
+--              spells resolve on this client (META-01, memoised by ns:IsSuggestedKeyResolvable).
+local suggestionKeys = {}
+
+local function AddSuggestionKeys(list)
+	for i = 1, #list do
+		suggestionKeys[#suggestionKeys + 1] = list[i]
+	end
+end
+
+local function SuggestionKeysFor(category)
+	wipe(suggestionKeys)
+	if category == ns.OVERLAY_SECTION_KEY then
+		AddSuggestionKeys(ns:ProcSuggestionKeys())
+	elseif category == "spells" then
+		AddSuggestionKeys(ns:PotionFamilySuggestionKeys())
+		for _, itemID in ipairs(ns:ItemCatalogue()) do
+			suggestionKeys[#suggestionKeys + 1] = ns:TrackerKey(ns.KIND.META_ITEM, itemID)
+		end
+	elseif category == "buffs" then
+		for _, key in ipairs(ns.SUGGESTED_KEYS) do
+			if ns:IsSuggestedKeyResolvable(key) then
+				suggestionKeys[#suggestionKeys + 1] = key
+			end
+		end
+	else
+		AddSuggestionKeys(ns:MetaReminderSuggestionKeys())
+	end
+	return suggestionKeys
+end
+
+-- THE "already present" rule for every Suggested section (ITEM-02, SUG-03, extended to every tab
+-- 2026-12-01): a key already tracked or placed, in any section including Not Displayed, is not
+-- offered. Deleting it brings the tile back on the next redraw. Tracker and overlay keys are
+-- distinct kinds, so one lookup in each store answers for every tab.
+local function IsSuggestionPlaced(key)
+	local db = ns.db
+	return (db.trackedBuffs and db.trackedBuffs[key] ~= nil) or (db.overlays ~= nil and db.overlays[key] ~= nil)
+end
+
+-- Fills a Suggested section for the tab on screen. The + and settings squares keep slots
+-- 1..SUGGESTED_RESERVED_SLOTS (built once in ns:BuildAllSections); a slot advances only for a
+-- placed tile, so the row stays contiguous.
+local function PlaceSuggestedTiles(section)
+	local slot = SUGGESTED_RESERVED_SLOTS
+	for _, key in ipairs(SuggestionKeysFor(ns.tbtActiveCategory)) do
+		if not IsSuggestionPlaced(key) then
+			slot = slot + 1
+			PlaceSuggestedKeyTile(section, key, slot)
+		end
+	end
+end
+
+-- Phase 94 (PROC-06): one tile per overlay filed in sectionKey, in layoutOrder. An overlay whose
+-- spell the CDM lists as unlearned follows the tracker tabs' rule exactly: greyed like Blizzard's
+-- own unlearned spells, and left out while the CDM's Show Unlearned option is off.
+local function PlaceOverlayTiles(section, sectionKey)
+	if not (ns.db and ns.db.overlays) then
+		return
+	end
+	local hideUnlearned = not ns:ShowingUnlearned()
+	local slot = 0
+	for _, key in ipairs(CollectOverlayKeys(sectionKey)) do
+		local unlearned = ns:IsOverlayUnlearned(key)
+		if not (hideUnlearned and unlearned) then
+			slot = slot + 1
+			local item = section.itemPool:Acquire()
+			item.spellID = key
+			ApplyTileBanner(item)
+			-- ns:GetSpellIcon is the buff tiles' own lookup, question mark included.
+			item.Icon:SetTexture(ns:GetSpellIcon(ns:OverlayKeySpellID(key)))
+			item.Icon:SetDesaturated(unlearned)
+			item.sectionName = sectionKey
+			item.layoutIndex = slot
+			item:Show()
+		end
+	end
 end
 
 function ns:RefreshTBTSections()
@@ -979,106 +1335,29 @@ function ns:RefreshTBTSections()
 				end
 			end
 
-			-- The catalogue tiles are all buff meta-trackers (lust, trinket, pot), so
-			-- they belong to the Buffs tab. The + and settings squares are NOT part of this --
-			-- they occupy the reserved slots and are built once in ns:BuildAllSections, so they
-			-- stay put under either tab, which is what the user asked for.
-			if def.key == "suggested" and ns.tbtActiveCategory == "spells" then
-				-- The Cooldowns tab offers the bag-derived item catalogue and nothing else: every
-				-- other catalogue entry is a buff meta-tracker.
-				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
-
-				-- Phase 46 (ITEM-03): the bag-derived item catalogue. No ns:IsSuggestedKeyResolvable call here -- that
-				-- function answers "does this provider's catalog exist on this client at all",
-				-- which has no meaning for a bag-derived, per-character-inventory list; the
-				-- item builder's own taxonomy filter (classID/subClassID/use-spell) already
-				-- decides membership, and it is baked into what ns:ItemCatalogue() contains.
-				-- This loop only reads the cache ns:RefreshItemCatalogue already built (CDM-open
-				-- scan + BAG_UPDATE dirty flag, Plan 02) -- no C_Container/C_Item call belongs
-				-- on this render path.
-				--
-				-- Dragging an item tile into a container creates a real metaItem:<itemID>
-				-- tracker entry (ITEM-04, Phase 47) -- AddSuggestedTracker now resolves
-				-- ns:ItemKeyItemID(key) as a valid key shape alongside a metaReminder
-				-- key and a ns.SUGGESTED_KEYS member. Once tracked, the
-				-- metaItem:<itemID> entry below is what makes it drop out of this loop
-				-- (ITEM-02) -- no separate removal code needed.
-				for _, itemID in ipairs(ns:ItemCatalogue()) do
-					local itemKey = ns:TrackerKey(ns.KIND.META_ITEM, itemID)
-					if not ns.db.trackedBuffs[itemKey] then
-						suggestedSlot = suggestedSlot + 1
-						local item = section.itemPool:Acquire()
-						local info = ns:GetDisplayInfoForKey(itemKey)
-						-- Opaque tracker key stored in the existing spellID field, not a new
-						-- item.itemID field -- every shared handler (drag, tooltip, right-click)
-						-- reads self.spellID and already treats it as opaque (Core.lua:466-467).
-						item.spellID = itemKey
-						item.Icon:SetTexture((info and info.icon) or 134400)
-						-- Item tiles have no unsupported state, but a pooled frame keeps the
-						-- previous tile's desaturation.
-						item.Icon:SetDesaturated(false)
-						item.sectionName = "suggested"
-						-- No item.suggestedIndex: grep -n suggestedIndex CDMTab.lua finds only
-						-- the two write sites above and no reader -- there is nothing to index
-						-- into for a bag-derived list, so adding one here would be noise.
-						local count = ns:ItemCatalogueCount(itemID)
-						if count then
-							item.chargeCount.Current:SetText(count)
-							item.chargeCount:Show()
-						else
-							-- The scan-time issecretvalue()/type() guard rejected this count at
-							-- catalogue build time; degrade the tile rather than show a stale or
-							-- wrong value (D-03/S10).
-							item.chargeCount:Hide()
-						end
-						item.layoutIndex = suggestedSlot
-						item:Show()
-					end
-				end
-			elseif def.key == "suggested" and ns.tbtActiveCategory ~= "buffs" then
-				-- Only the Reminders tab reaches this branch (the Cooldowns tab takes the one
-				-- above). Phase 57.4 (MREM-02): the class buffs this character knows, for this
-				-- client (rows are tagged per client in Providers.lua's MetaReminderRow).
-				-- A tile stays after its reminder exists, so dragging it again moves that
-				-- reminder (AddSuggestedTracker). The + and settings squares keep slots 1-2.
-				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
-				for _, reminderKey in ipairs(ns:MetaReminderSuggestionKeys()) do
-					suggestedSlot = suggestedSlot + 1
-					PlaceSuggestedKeyTile(section, reminderKey, suggestedSlot)
-				end
-			elseif def.key == "suggested" then
-				-- Populate from SUGGESTED_KEYS catalog (D-12 Phase 23).
-				-- Add/gear squares occupy layoutIndex 1..SUGGESTED_RESERVED_SLOTS; catalog starts after.
-				local suggestedSlot = SUGGESTED_RESERVED_SLOTS
-				for i, suggestedKey in ipairs(ns.SUGGESTED_KEYS) do
-					-- META-01 (Phase 27.1): skip a tile when none of that provider's catalog
-					-- spells resolve on this client (D-09). Answered by the memoised
-					-- ns:IsSuggestedKeyResolvable, so this render path never iterates a catalog
-					-- no matter how often ns:RefreshTBTSections runs — every CDM open and after
-					-- every drag, add, move and delete (D-10). Skipping is display-only;
-					-- ns.db.trackedBuffs is deliberately untouched, so a user who already tracks
-					-- a meta key keeps it (D-11). The condition is client-capability-shaped, so a
-					-- client that later ships those spells shows the tile again with no code
-					-- change (D-12).
-					if ns:IsSuggestedKeyResolvable(suggestedKey) then
-						suggestedSlot = suggestedSlot + 1
-						local item = section.itemPool:Acquire()
-						local info = ns:GetDisplayInfoForKey(suggestedKey)
-						local iconID = (info and info.icon) or 134400
-						item.spellID = suggestedKey -- string key metaSkill:lust / metaItem:trinket / metaItem:pot
-						item.Icon:SetTexture(iconID)
-						-- A tile whose provider reports unsupported is greyed rather than hidden;
-						-- written on every tile because item frames are pooled.
-						item.Icon:SetDesaturated((info and info.unsupported) == true)
-						item.sectionName = "suggested"
-						item.suggestedIndex = i -- index into ns.SUGGESTED_KEYS (D-13)
-						item.layoutIndex = suggestedSlot
-						item:Show()
-					end
+			-- Every tab's Suggested section goes through one path (PlaceSuggestedTiles above).
+			if def.key == "suggested" then
+				PlaceSuggestedTiles(section)
+			elseif ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY or def.key == ns.OVERLAY_SECTION_KEY then
+				-- The Overlays section and Not Displayed under the Overlays tab list ns.db.overlays
+				-- only: the trackedBuffs loop below never runs under this tab, and this never runs
+				-- under another, so neither kind of tile can show under the other's tab. Under
+				-- another tab the (hidden) Overlays section is only released above, so it costs
+				-- the trackedBuffs loop no extra pass and no extra table.
+				-- ns:SetOverlaySection only ever files an overlay in these two sections, so every other
+				-- section would collect zero keys for a pairs pass and a sort.
+				local overlayTileSection = def.key == ns.OVERLAY_SECTION_KEY or def.key == "hidden"
+				if ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY and overlayTileSection then
+					PlaceOverlayTiles(section, def.key)
 				end
 			else
 				-- Collect and sort by layoutOrder for within-section ordering
 				local sorted = {}
+				-- Blizzard's Show Unlearned option (the CDM settings gear menu) applies to TBT's tabs
+				-- too: while it is off, a tracker whose spell this character does not know is left
+				-- out, as Blizzard's own tabs leave out an unlearned spell. Display only; the saved
+				-- tracker is untouched and comes back when the option is ticked or the spell learned.
+				local hideUnlearned = not ns:ShowingUnlearned()
 				for spellID, entry in pairs(ns.db.trackedBuffs) do
 					-- The category test matters only for "hidden", which is the one section both
 					-- tabs show: a buff tracker parked there must not appear under Spells, where
@@ -1089,7 +1368,11 @@ function ns:RefreshTBTSections()
 					-- The loop variable is named spellID but holds the tracker KEY. Phase 57.3
 					-- (LOAD-03): the TBT tab lists EVERY tracker, loaded or not -- one that is not
 					-- loaded is drawn greyed below, and stays draggable, editable and deletable.
-					if entry.section == def.key and ns:GetTrackerCategory(entry) == ns.tbtActiveCategory then
+					if
+						entry.section == def.key
+						and ns:GetTrackerCategory(entry) == ns.tbtActiveCategory
+						and not (hideUnlearned and ns:IsTrackerUnlearned(spellID))
+					then
 						table.insert(sorted, { spellID = spellID, order = entry.layoutOrder or 0 })
 					end
 				end
@@ -1099,6 +1382,7 @@ function ns:RefreshTBTSections()
 				for i, info in ipairs(sorted) do
 					local item = section.itemPool:Acquire()
 					item.spellID = info.spellID
+					ApplyTileBanner(item)
 					-- Resolve icon via unified dispatch (D-15 Phase 23). Falls back to GetSpellIcon for
 					-- plain numeric user spells (provider returns nil → direct spell icon lookup).
 					local displayInfo = ns:GetDisplayInfoForKey(info.spellID)
@@ -1110,7 +1394,14 @@ function ns:RefreshTBTSections()
 					-- (CooldownViewerSettings.lua:174, Icon:SetDesaturated(not isKnown)), no alpha
 					-- change. Written on every pooled tile every pass, so a recycled tile never
 					-- inherits the grey.
-					item.Icon:SetDesaturated(not ns:IsTrackerLoaded(info.spellID))
+					--
+					-- Phase 98 (FPOT-03): a potion family tile also greys at count 0, so the count is
+					-- read first and one SetDesaturated call is made per tile. A bag item at 0 keeps
+					-- full colour.
+					local isFamily = ns:IsPotionFamilyKey(info.spellID)
+					local trackedCount = (ns:ItemKeyItemID(info.spellID) or isFamily)
+						and ns:TrackedItemCount(info.spellID)
+					item.Icon:SetDesaturated((not ns:IsTrackerLoaded(info.spellID)) or (isFamily and trackedCount == 0))
 					-- An item tracker keeps its count here, not only in Suggested. Reported on
 					-- retail 2026-09-24: the number showed on the Suggested tile and then vanished
 					-- the moment the item was dragged into a container or into Not Displayed,
@@ -1120,9 +1411,8 @@ function ns:RefreshTBTSections()
 					-- Written on EVERY tile every pass, not only on item ones: these frames are
 					-- pooled, so a tile recycled from an item into a spell must lose the number
 					-- rather than inherit it. Same rule the SetDesaturated call above follows, and
-					-- the same trap its own comment records in the Suggested branch.
-					local trackedItemID = ns:ItemKeyItemID(info.spellID)
-					local trackedCount = trackedItemID and ns:TrackedItemCount(info.spellID)
+					-- the same trap its own comment records in the Suggested branch. trackedCount is
+					-- read above, before the SetDesaturated call.
 					if type(trackedCount) == "number" then
 						item.chargeCount.Current:SetText(trackedCount)
 						item.chargeCount:Show()
@@ -1832,7 +2122,13 @@ end
 --
 -- ctx is one reusable table on the dialog: { mode = "add" | "edit", kind = ns.KIND.USER_BUFF |
 -- ns.KIND.USER_CD | ns.KIND.USER_REMINDER | ns.KIND.META_ITEM (a bag item, buff-only edit,
--- Phase 76), editingKey = key | nil }. The saved entry is not kept
+-- Phase 76) | ns.KIND.USER_OVERLAY (add only, Phase 94: the Spell ID box, its preview and the
+-- overlayNote; every other field is hidden through NotOverlayField or its own visible() hook,
+-- and the Advanced side tab is hidden; Phase 95 adds edit with the appearance fields) |
+-- ns.KIND.META_OVERLAY (edit only, Phase 96: a placed Forever proc), editingKey = key | nil }.
+-- Both overlay kinds share every overlay field rule through ns:IsOverlayKind; the appearance
+-- fields pass editingKey to the accessors so a metaOverlay shows its proc row's defaults.
+-- The saved entry is not kept
 -- on ctx: prefill receives it as an argument, and nothing else needs it.
 --
 -- Layout (the walker owns vertical placement): Layout() starts its cursor at -38, under the title
@@ -1916,10 +2212,12 @@ end
 -- these functions -- do not call it from a field def.
 
 -- The Duration box shared by the duration field (General, x 16, with its ADD-05 suggestion state)
--- and the buff Duration field (Advanced, x 32, Phase 74), unified in the Phase 77 cleanup.
-local function BuildDurationRow(row, y, onChange, x)
+-- and the buff Duration field (Advanced, x 32, Phase 74), unified in the Phase 77 cleanup. Phase 99
+-- (LEAD-01) adds a third caller, the reminder Lead time box (General, x 16), which passes its own
+-- labelText; the two Duration callers omit it and keep the Duration label.
+local function BuildDurationRow(row, y, onChange, x, labelText)
 	local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	label:SetText("Duration (30, 45s, 2m):")
+	label:SetText(labelText or "Duration (30, 45s, 2m):")
 	label:SetPoint("TOPLEFT", row, "TOPLEFT", x, y)
 
 	y = y - 18
@@ -1991,9 +2289,409 @@ local function NotItemField(_, ctx)
 	return ctx.kind ~= ns.KIND.META_ITEM
 end
 
+-- The duration box's enabled() hook: greyed for a bag item (Phase 76, as NotItemField) and for a
+-- class-buff reminder (Phase 99, LEAD-01): its duration comes from the class-buff table and is
+-- shown as context for the lead time and its bound. Greyed means read but not validated, and
+-- ns:UpdateMetaReminderLead never writes it. Declared above TRACKER_FIELDS (upvalue order).
+local function DurationFieldEnabled(_, ctx)
+	return ctx.kind ~= ns.KIND.META_ITEM and ctx.kind ~= ns.KIND.META_REMINDER
+end
+
+-- Phase 94 (PROC-02): the visible() hook of every field an overlay has no use for. An overlay is
+-- the Spell ID box, its preview and the Cooldown Manager note, nothing else: it is drawn while the
+-- CDM has the aura up, so it has no duration, load, ranks, aura ID or cast rule. Always true for
+-- every other kind, so their dialogs are unchanged. Hidden means not read, so nothing is written.
+local function NotOverlayField(_, ctx)
+	return not ns:IsOverlayKind(ctx.kind)
+end
+
+-- Phase 95 (PROC-04): the visible() hook of the five overlay appearance fields. An overlay is
+-- created with defaults (Phase 94's add dialog stays the Spell ID box and its note) and shaped
+-- through Edit, so these fields exist only for an overlay in edit mode. Every other kind's dialog
+-- and an overlay add are unchanged. Declared above TRACKER_FIELDS (hazard paragraph above).
+local function OverlayEditField(_, ctx)
+	return ns:IsOverlayKind(ctx.kind) and ctx.mode == "edit"
+end
+
+-- The enabled() hook of the Spell ID box: greyed for a bag item (NotItemField's rule) and for an
+-- overlay in edit mode. The overlay key embeds the spell, so the ID is shown and never rewritten;
+-- greyed also skips its validate, which would otherwise refuse "Already an overlay for this spell"
+-- for the overlay's own key.
+local function NotItemOrOverlayEditField(_, ctx)
+	if ctx.kind == ns.KIND.META_ITEM then
+		return false
+	end
+	return not (ns:IsOverlayKind(ctx.kind) and ctx.mode == "edit")
+end
+
+-- The appearance fields the live edit preview draws from (hideBuff is a Merge Mode setting, not art,
+-- and applies on Save only). overlayDraft is the one draft table, refilled on every change.
+local OVERLAY_DRAFT_FIELDS =
+	{ art = true, color = true, scale = true, position = true, rotation = true, indicator = true }
+local overlayDraft = {}
+
+local function CopyOverlayColor(c)
+	return { r = c.r, g = c.g, b = c.b }
+end
+
+-- One radio-dropdown appearance field. The state keeps original (the saved raw value), value (what
+-- the control shows) and touched (the user changed it): read returns the saved value untouched, so
+-- nothing the user did not touch is ever rewritten. displayOf(entry, key) is the shown value for a
+-- saved entry (accessor-resolved default; key lets a metaOverlay show its proc row's default, Phase
+-- 96); storedOf maps a shown value to what is saved (nil clears).
+local function MakeOverlayChoiceField(id, entryKey, labelText, choices, displayOf, storedOf, noteText)
+	return {
+		id = id,
+		entryKey = entryKey,
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText(labelText)
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local dropdown = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+			dropdown:SetSize(180, 22)
+			dropdown:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 18)
+
+			local state = { dropdown = dropdown, label = label, touched = false }
+			-- Built once here, not inside the menu generator.
+			local function IsSelected(value)
+				return state.value == value
+			end
+			local function SetSelected(value)
+				state.value = value
+				state.touched = true
+				onChange()
+			end
+			SetupRadioMenu(dropdown, choices, IsSelected, SetSelected)
+
+			if noteText then
+				local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				note:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 44)
+				note:SetWidth(228)
+				note:SetJustifyH("LEFT")
+				note:SetJustifyV("TOP")
+				note:SetWordWrap(true)
+				note:SetText(noteText)
+				return state, y - 74
+			end
+			return state, y - 46
+		end,
+		reset = function(state)
+			state.original = nil
+			state.value = displayOf(nil)
+			state.touched = false
+			state.dropdown:GenerateMenu()
+		end,
+		prefill = function(state, entry, ctx)
+			state.original = entry[entryKey]
+			state.value = displayOf(entry, ctx and ctx.editingKey)
+			state.touched = false
+			state.dropdown:GenerateMenu()
+		end,
+		read = function(state)
+			if state.touched then
+				return storedOf(state.value)
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
+local OVERLAY_ART_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_ART) do
+	OVERLAY_ART_CHOICES[#OVERLAY_ART_CHOICES + 1] = { text = row.label, value = row.id }
+end
+local OVERLAY_POSITION_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_POSITIONS) do
+	OVERLAY_POSITION_CHOICES[#OVERLAY_POSITION_CHOICES + 1] = { text = row.label, value = row.key }
+end
+local OVERLAY_ROTATION_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_ROTATIONS) do
+	OVERLAY_ROTATION_CHOICES[#OVERLAY_ROTATION_CHOICES + 1] = { text = row.label, value = row.key }
+end
+local OVERLAY_INDICATOR_CHOICES = {}
+for _, row in ipairs(ns.OVERLAY_INDICATORS) do
+	OVERLAY_INDICATOR_CHOICES[#OVERLAY_INDICATOR_CHOICES + 1] = { text = row.label, value = row.key }
+end
+
+local function OverlayIdentity(v)
+	return v
+end
+
+-- The Colour field: a Blizzard colour swatch opening Blizzard's ColorPickerFrame, plus Reset to the
+-- art's default (value nil, touched). Built by a function so the picker plumbing stays out of the list.
+local function MakeOverlayColorField()
+	return {
+		id = "overlayColor",
+		entryKey = "color",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange, dialog)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText("Colour:")
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local state = {
+				label = label,
+				touched = false,
+				pickerGen = 0,
+				pickerOpen = false,
+				artState = dialog.GetFieldState("overlayArt"),
+			}
+
+			-- Capability fallback: a plain button with a colour texture when the template is missing.
+			local ok, swatch = pcall(CreateFrame, "Button", nil, row, "ColorSwatchTemplate")
+			if not ok or not swatch then
+				swatch = CreateFrame("Button", nil, row)
+				swatch:SetSize(16, 16)
+				state.swatchTex = swatch:CreateTexture(nil, "ARTWORK")
+				state.swatchTex:SetAllPoints()
+			end
+			swatch:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 20)
+			state.swatch = swatch
+
+			local function ShownRGB()
+				local v = state.value
+				if v then
+					return v.r, v.g, v.b
+				end
+				-- Unset: the proc row's colour for a metaOverlay, else the shown art's default.
+				return ns:OverlayDefaultColor(state.editingKey, state.artState and state.artState.value)
+			end
+			local function DrawSwatch()
+				local r, g, b = ShownRGB()
+				state.shownR, state.shownG, state.shownB = r, g, b
+				if state.swatchTex then
+					state.swatchTex:SetColorTexture(r, g, b)
+				else
+					swatch:SetColorRGB(r, g, b)
+				end
+			end
+			state.DrawSwatch = DrawSwatch
+			state.ShownRGB = ShownRGB
+
+			-- Bumping the generation invalidates every callback of an earlier picker; a picker this
+			-- dialog opened is hidden so it cannot linger over a closed or re-opened dialog.
+			function state.ClosePicker()
+				state.pickerGen = state.pickerGen + 1
+				if state.pickerOpen and ColorPickerFrame and ColorPickerFrame:IsShown() then
+					ColorPickerFrame:Hide()
+				end
+				state.pickerOpen = false
+			end
+
+			local canPick = ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow
+			if not canPick then
+				swatch:Disable()
+			end
+			swatch:SetScript("OnClick", function()
+				if not (ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow) then
+					return
+				end
+				local r, g, b = ShownRGB()
+				local priorValue, priorTouched = state.value, state.touched
+				state.pickerGen = state.pickerGen + 1
+				local gen = state.pickerGen
+				state.pickerOpen = true
+				local function Live()
+					return gen == state.pickerGen and dialog:IsShown()
+				end
+				-- Set once this picker has reported a colour other than its opening one; from then on
+				-- every callback is a choice, a return to the opening colour included.
+				local changed = false
+				ColorPickerFrame:SetupColorPickerAndShow({
+					r = r,
+					g = g,
+					b = b,
+					hasOpacity = false,
+					swatchFunc = function()
+						if not Live() then
+							return
+						end
+						local nr, ng, nb = ColorPickerFrame:GetColorRGB()
+						-- The picker reports its own opening colour while it sets up; that is not
+						-- a choice, and must not mark the colour touched. Only until the user
+						-- has moved off it: a later return to the opening colour is kept.
+						if not changed then
+							if
+								math.abs(nr - r) < 0.0001
+								and math.abs(ng - g) < 0.0001
+								and math.abs(nb - b) < 0.0001
+							then
+								return
+							end
+							changed = true
+						end
+						state.value = { r = nr, g = ng, b = nb }
+						state.touched = true
+						DrawSwatch()
+						onChange()
+					end,
+					cancelFunc = function()
+						if not Live() then
+							return
+						end
+						state.value, state.touched = priorValue, priorTouched
+						DrawSwatch()
+						onChange()
+					end,
+				})
+			end)
+
+			local resetBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+			resetBtn:SetSize(60, 22)
+			resetBtn:SetPoint("TOPLEFT", row, "TOPLEFT", 44, y - 17)
+			resetBtn:SetText("Reset")
+			resetBtn:SetScript("OnClick", function()
+				state.value = nil
+				state.touched = true
+				DrawSwatch()
+				onChange()
+			end)
+
+			return state, y - 46
+		end,
+		reset = function(state)
+			state.ClosePicker()
+			state.original = nil
+			state.value = nil
+			state.touched = false
+			state.editingKey = nil
+			state.DrawSwatch()
+		end,
+		prefill = function(state, entry, ctx)
+			state.ClosePicker()
+			-- The key picks a metaOverlay's proc row colour while the colour is unset (Phase 96).
+			state.editingKey = ctx and ctx.editingKey
+			-- Copied field by field, never aliased: editing the dialog cannot mutate the saved entry.
+			local saved = entry.color
+			if ns:IsValidOverlayColor(saved) then
+				state.original = CopyOverlayColor(saved)
+				state.value = CopyOverlayColor(saved)
+			else
+				state.original = nil
+				state.value = nil
+			end
+			state.touched = false
+			state.DrawSwatch()
+		end,
+		update = function(state)
+			-- The swatch follows the art's default colour while the colour is unset. Compare before
+			-- writing: this runs on every RefreshState.
+			if not state.ShownRGB then
+				return
+			end
+			local r, g, b = state.ShownRGB()
+			if r ~= state.shownR or g ~= state.shownG or b ~= state.shownB then
+				state.DrawSwatch()
+			end
+		end,
+		read = function(state)
+			local v
+			if state.touched then
+				v = state.value
+			else
+				v = state.original
+			end
+			if v then
+				return CopyOverlayColor(v)
+			end
+			return nil
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
+-- The Size field: Blizzard's minimal slider with steppers, 50% to 200% in 5% steps (100% is
+-- Blizzard's size). Built by a function like the Colour field.
+local function MakeOverlayScaleField()
+	local minPct = math.floor(ns.OVERLAY_SCALE_MIN * 100 + 0.5)
+	local maxPct = math.floor(ns.OVERLAY_SCALE_MAX * 100 + 0.5)
+	local steps = (maxPct - minPct) / 5
+	local function Percent(v)
+		if FormatPercentage then
+			return FormatPercentage(v / 100)
+		end
+		return string.format("%d%%", v)
+	end
+	local formatters
+	if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+		formatters = { [MinimalSliderWithSteppersMixin.Label.Right] = Percent }
+	end
+	local function InitSlider(state, scale)
+		if not state.slider then
+			return
+		end
+		-- Init's own SetValue can fire a previous Init's callback; the guard keeps it from touching.
+		state.initializing = true
+		state.slider:Init(math.floor(scale * 100 + 0.5), minPct, maxPct, steps, formatters)
+		state.initializing = false
+	end
+	return {
+		id = "overlayScale",
+		entryKey = "scale",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetText("Size:")
+			label:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+
+			local state = { label = label, touched = false, value = ns.OVERLAY_DEFAULT_SCALE }
+			local ok, slider = pcall(CreateFrame, "Frame", nil, row, "MinimalSliderWithSteppersTemplate")
+			if ok and slider and slider.Init then
+				slider:SetSize(190, 40)
+				slider:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y - 14)
+				slider:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, v)
+					if state.initializing then
+						return
+					end
+					state.value = math.floor(v + 0.5) / 100
+					state.touched = true
+					onChange()
+				end, slider)
+				state.slider = slider
+				InitSlider(state, ns.OVERLAY_DEFAULT_SCALE)
+			end
+			return state, y - 58
+		end,
+		reset = function(state)
+			state.original = nil
+			state.value = ns.OVERLAY_DEFAULT_SCALE
+			state.touched = false
+			InitSlider(state, state.value)
+		end,
+		prefill = function(state, entry, ctx)
+			state.original = entry.scale
+			state.value = ns:OverlayScale(entry, ctx and ctx.editingKey)
+			state.touched = false
+			InitSlider(state, state.value)
+		end,
+		read = function(state)
+			if state.touched then
+				return state.value
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	}
+end
+
 local TRACKER_FIELDS = {
 	{
 		id = "spellPreview",
+		-- Phase 99: shown in a class-buff reminder's lead-only edit (display only; it reads the
+		-- spellID box, which OpenForEdit still prefills).
+		metaReminder = true,
 		build = function(row, y, onChange, dialog)
 			local hover = CreateFrame("Frame", nil, row)
 			hover:SetSize(PORTRAIT_SIZE, PORTRAIT_SIZE)
@@ -2146,8 +2844,9 @@ local TRACKER_FIELDS = {
 		id = "spellID",
 		entryKey = "spellID",
 		tab = "general",
-		-- Phase 76: greyed (empty) for a bag item, which has no spell ID.
-		enabled = NotItemField,
+		-- Phase 76: greyed (empty) for a bag item, which has no spell ID. Phase 95: also greyed for
+		-- an overlay in edit mode, whose key embeds the spell.
+		enabled = NotItemOrOverlayEditField,
 		build = function(row, y, onChange, dialog)
 			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			label:SetText("Spell ID:")
@@ -2182,6 +2881,16 @@ local TRACKER_FIELDS = {
 			-- here, on General, so the message names the field the user actually typed in.
 			if spellID > 2147483647 then
 				return false, "Spell ID is too large"
+			end
+			-- Phase 94: an overlay lives in ns.db.overlays, its own namespace, so it never
+			-- conflicts with a tracker (ns:FindTrackerConflict would test the cooldown slot for
+			-- this kind). ns:AddOverlay checks it again. Review WR-01: either overlay kind counts,
+			-- so a placed Suggested proc blocks a typed overlay for the same spell.
+			if ns:IsOverlayKind(ctx.kind) then
+				if ns:OverlaySpellTaken(spellID) then
+					return false, "Already an overlay for this spell"
+				end
+				return true
 			end
 			local conflictKey = ns:FindTrackerConflict(ctx.kind, spellID, ctx.editingKey)
 			if conflictKey then
@@ -2234,9 +2943,13 @@ local TRACKER_FIELDS = {
 			state.checkedGen = gen
 			state.level = id > 0 and ns:SpellAuraSecrecy(id) or nil
 		end,
-		-- Shown on BOTH tabs by user decision: this entry never branches on the tracker kind.
-		-- A client without the secrecy API yields a nil level, so the badge simply never shows.
-		visible = function(state)
+		-- Shown on BOTH tabs by user decision. The one kind branch: an overlay never shows it
+		-- (Phase 94), since the Cooldown Manager reads the aura, not TBT, so its secrecy does not
+		-- apply. A client without the secrecy API yields a nil level, so the badge simply never shows.
+		visible = function(state, ctx)
+			if ns:IsOverlayKind(ctx.kind) then
+				return false
+			end
 			return ns:SecrecyWarns(state.level)
 		end,
 		validate = function()
@@ -2248,7 +2961,10 @@ local TRACKER_FIELDS = {
 		entryKey = "duration",
 		tab = "general",
 		-- Phase 76: a bag item shows its game cooldown here, greyed; the item path never writes it.
-		enabled = NotItemField,
+		-- Phase 99: greyed too for a class-buff reminder, shown as context for its lead time.
+		enabled = DurationFieldEnabled,
+		visible = NotOverlayField,
+		metaReminder = true,
 		build = function(row, y, onChange, dialog)
 			local label, box, nextY = BuildDurationRow(row, y, onChange, 16)
 
@@ -2334,6 +3050,226 @@ local TRACKER_FIELDS = {
 		end,
 	},
 	{
+		-- Phase 99 (LEAD-01, LEAD-02): how long before a reminder's buff ends the reminder shows,
+		-- right under Duration and typed like it. Reminders only, user and class-buff: only a
+		-- reminder has a lead window. With no saved lead time the box shows the default
+		-- (ns:DefaultReminderLead, 10% of Duration, at least 1s, at most Duration) and follows
+		-- Duration until the user types in it; on confirm that shown value is saved like a typed
+		-- one. A saved lead time is the user's and is never replaced by the default.
+		id = "leadTime",
+		entryKey = "leadTime",
+		tab = "general",
+		metaReminder = true,
+		visible = function(_, ctx)
+			return ns.REMINDER_KINDS[ctx.kind] == true
+		end,
+		build = function(row, y, onChange, dialog)
+			local label, box, nextY = BuildDurationRow(row, y, onChange, 16, "Lead time (30, 45s, 2m):")
+			-- Captured once: duration is built before this def, as spellID is before duration.
+			local durationState = dialog.GetFieldState("duration")
+			return { editBox = box, label = label, durationState = durationState }, nextY
+		end,
+		reset = function(state)
+			ResetDurationBox(state)
+			state.suggestedFor = nil
+			state.suggestionText = nil
+		end,
+		prefill = function(state, entry)
+			if type(entry.leadTime) == "number" and entry.leadTime > 0 then
+				PrefillDurationBox(state, entry.leadTime)
+			end
+			-- No suggestion text recorded, so update never mistakes a saved value for its own
+			-- suggestion and never overwrites it (LEAD-02). An entry with no saved lead time
+			-- stays empty here, and update fills the default.
+			state.suggestedFor = nil
+			state.suggestionText = nil
+		end,
+		-- Same shape as duration's ADD-05 suggestion. This runs after duration's own update in
+		-- the same RefreshState pass, so it sees Duration's suggestion too.
+		update = function(state, ctx)
+			if not ns.REMINDER_KINDS[ctx.kind] then
+				return
+			end
+
+			-- Compare before writing anything: the nested RefreshState our own SetText fires,
+			-- and every keystroke in this box, return here.
+			local d = ReadDurationBox(state.durationState)
+			if d == state.suggestedFor then
+				return
+			end
+			state.suggestedFor = d
+
+			-- The user typed something, or an edit prefilled it, and it is not the suggestion
+			-- this field itself last wrote: never touch it.
+			local text = state.editBox:GetText()
+			if text ~= "" and text ~= state.suggestionText then
+				return
+			end
+
+			local newText = ""
+			if type(d) == "number" and d > 0 then
+				newText = FormatDuration(ns:DefaultReminderLead(d))
+			end
+			-- Text this field writes itself is never truncated: the limit is raised to fit it, as
+			-- PrefillDurationBox does for a long saved value (ResetDurationBox restores 6).
+			state.editBox:SetMaxLetters(math.max(6, #newText))
+
+			state.suggestionText = newText ~= "" and newText or nil
+			if newText ~= text then
+				state.editBox:SetText(newText)
+			end
+		end,
+		read = ReadDurationBox,
+		-- A wrapper, not the helper itself: validate is called as (state, ctx), and ctx must never
+		-- become the message. With no usable Duration, Duration's own validate owns the message
+		-- (and a greyed Duration still reads its prefilled number); Save is disabled either way.
+		validate = function(state)
+			local d = ReadDurationBox(state.durationState)
+			if d == nil then
+				return false
+			end
+			-- WR-03: FormatDuration's smallest non-zero output is "0.0001", so a shorter Duration's
+			-- default lead would show as "0", which never parses. Refused here, for reminders only.
+			if d < 0.0001 then
+				return false, "Duration must be at least 0.0001s for a reminder"
+			end
+			local ok, msg = ValidateDurationBox(state, "Enter a lead time")
+			if not ok then
+				return ok, msg
+			end
+			-- The engine's tolerance, read through ns at call time (BuffEngine.lua defines it):
+			-- it absorbs the 4-decimal rounding of the default lead this box shows.
+			local lead = ReadDurationBox(state)
+			if type(lead) == "number" and lead > d + ns.REMINDER_LEAD_EPSILON then
+				return false, "Lead time cannot be longer than Duration"
+			end
+			return true
+		end,
+	},
+	{
+		-- Phase 94 (PROC-02): display-only, an overlay's one line of help under the Spell ID box.
+		-- After duration and leadTime so the spellPreview, spellID, secrecyBadge, duration order
+		-- stays intact; duration and leadTime are hidden for an overlay, so this row sits right
+		-- under the ID box. No entryKey
+		-- and no editBox, so it is never read or saved and never joins the Tab/Enter ring.
+		id = "overlayNote",
+		tab = "general",
+		visible = function(_, ctx)
+			return ns:IsOverlayKind(ctx.kind)
+		end,
+		build = function(row, y)
+			local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			note:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+			note:SetWidth(228)
+			note:SetHeight(52)
+			note:SetJustifyH("LEFT")
+			note:SetJustifyV("TOP")
+			note:SetWordWrap(true)
+			note:SetText(
+				"The buff must be tracked in Blizzard's Cooldown Manager. The overlay shows while the Cooldown Manager has the aura up."
+			)
+			return { note = note }, y - 60
+		end,
+		reset = function() end,
+		prefill = function() end,
+		validate = function()
+			return true
+		end,
+	},
+	-- Phase 95 (PROC-04/05): the overlay appearance fields, visible for an overlay in edit mode only.
+	MakeOverlayChoiceField("overlayArt", "art", "Art:", OVERLAY_ART_CHOICES, function(entry, key)
+		return ns:OverlayArt(entry, key).id
+	end, OverlayIdentity),
+	MakeOverlayColorField(),
+	MakeOverlayScaleField(),
+	MakeOverlayChoiceField("overlayPosition", "position", "Position:", OVERLAY_POSITION_CHOICES, function(entry, key)
+		return ns:OverlayPosition(entry, key)
+	end, OverlayIdentity),
+	MakeOverlayChoiceField("overlayRotation", "rotation", "Rotation:", OVERLAY_ROTATION_CHOICES, function(entry)
+		return ns:OverlayRotation(entry)
+	end, function(value)
+		if value == 0 then
+			return nil
+		end
+		return value
+	end),
+	MakeOverlayChoiceField(
+		"overlayIndicator",
+		"indicator",
+		"Duration indicator:",
+		OVERLAY_INDICATOR_CHOICES,
+		function(entry)
+			return ns:OverlayIndicator(entry) or "none"
+		end,
+		function(value)
+			if value == "none" then
+				return nil
+			end
+			return value
+		end,
+		"Needs a timed aura. Drains over the time left."
+	),
+	-- PROC-11: Merge Mode only, unticked by default (stored as absent; a tick saves true). Written
+	-- only when the user ticks or unticks it (touched).
+	{
+		id = "overlayHideBuff",
+		entryKey = "hideBuff",
+		tab = "general",
+		visible = OverlayEditField,
+		build = function(row, y, onChange)
+			local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+			check:SetSize(24, 24)
+			check:SetPoint("TOPLEFT", row, "TOPLEFT", 16, y)
+			check:SetChecked(false)
+
+			local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+			label:SetText("Hide the buff's icon or bar")
+
+			local state = { check = check, label = label, touched = false }
+			check:SetScript("OnClick", function()
+				state.touched = true
+				onChange()
+			end)
+			check:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText("Hide the buff's icon or bar", 1, 0.82, 0)
+				GameTooltip:AddLine(
+					"Merge Mode only: hides this buff's icon or bar from TBT's display while the overlay is in Overlays. With Merge Mode off, Blizzard's own viewer still shows it. The Cooldown Manager keeps tracking the buff.",
+					1,
+					1,
+					1,
+					true
+				)
+				GameTooltip:Show()
+			end)
+			check:SetScript("OnLeave", function()
+				GameTooltip:Hide()
+			end)
+
+			return state, y - 26
+		end,
+		reset = function(state)
+			state.original = nil
+			state.touched = false
+			state.check:SetChecked(false)
+		end,
+		prefill = function(state, entry)
+			state.original = entry.hideBuff == true or nil
+			state.touched = false
+			state.check:SetChecked(entry.hideBuff == true)
+		end,
+		read = function(state)
+			if state.touched then
+				return state.check:GetChecked() and true or nil
+			end
+			return state.original
+		end,
+		validate = function()
+			return true
+		end,
+	},
+	{
 		id = "coverAllRanks",
 		entryKey = "coverAllRanks",
 		tab = "general",
@@ -2342,6 +3278,7 @@ local TRACKER_FIELDS = {
 		end,
 		-- Phase 76: unchecked and greyed for a bag item.
 		enabled = NotItemField,
+		visible = NotOverlayField,
 		-- Cover all ranks (ADD-03): created only when the client-capability flag defined once in
 		-- Core.lua is true -- absent on retail, not hidden or disabled. This is that flag's only
 		-- reader. No leading gap here: the duration row's returned cursor already includes it.
@@ -2381,7 +3318,7 @@ local TRACKER_FIELDS = {
 		tooLarge = "Aura ID is too large",
 		secrecy = true,
 		visible = function(_, ctx)
-			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM
+			return ctx.kind ~= ns.KIND.USER_CD and ctx.kind ~= ns.KIND.META_ITEM and not ns:IsOverlayKind(ctx.kind)
 		end,
 	}),
 	{
@@ -2450,7 +3387,7 @@ local TRACKER_FIELDS = {
 		-- Phase 76: hidden for a bag item, which has no cast rule (ns:ApplyEndOnCast is
 		-- USER_CD-only); hidden means not read, so nothing is written.
 		visible = function(state, ctx)
-			return not ns.REMINDER_KINDS[ctx.kind] and ctx.kind ~= ns.KIND.META_ITEM
+			return not ns.REMINDER_KINDS[ctx.kind] and ctx.kind ~= ns.KIND.META_ITEM and not ns:IsOverlayKind(ctx.kind)
 		end,
 	},
 	{
@@ -2566,12 +3503,13 @@ local TRACKER_FIELDS = {
 	},
 	{
 		-- Phase 57.3 (LOAD-01): whether this tracker runs at all. Never called "visibility" --
-		-- containers already have one. No visible() hook: every user kind gets it. Phase 76: a bag
-		-- item shows its fixed load, Always, greyed.
+		-- containers already have one. Every tracker kind gets it; only an overlay (Phase 94, not a
+		-- tracker) hides it. Phase 76: a bag item shows its fixed load, Always, greyed.
 		id = "load",
 		entryKey = "load",
 		tab = "advanced",
 		enabled = NotItemField,
+		visible = NotOverlayField,
 		build = function(row, y, onChange)
 			local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 			label:SetPoint("TOPLEFT", row, "TOPLEFT", 32, y)
@@ -2627,17 +3565,22 @@ local ADD_TITLE_BY_CATEGORY = {
 	spells = "Add Cooldown Tracker",
 	buffs = "Add Buff Tracker",
 	reminders = "Add Reminder",
+	[ns.OVERLAY_SECTION_KEY] = "Add Overlay",
 }
 
 -- The edit dialog's title by the saved entry's kind (only ns:IsEditableTracker kinds open it,
 -- which since Phase 76 includes a bag item: a metaItem with a numeric itemID; Trinket and Pot
--- never open it). Beside ADD_TITLE_BY_CATEGORY for the same reason: above CreateAddDialog, read
--- on open only.
+-- never open it). Since Phase 99 a class-buff reminder with a duration opens it too, for its lead
+-- time only. Beside ADD_TITLE_BY_CATEGORY for the same reason: above CreateAddDialog, read on open
+-- only.
 local EDIT_TITLE_BY_KIND = {
 	[ns.KIND.USER_CD] = "Edit Cooldown Tracker",
 	[ns.KIND.USER_BUFF] = "Edit Buff Tracker",
 	[ns.KIND.USER_REMINDER] = "Edit Reminder",
+	[ns.KIND.META_REMINDER] = "Edit Reminder",
 	[ns.KIND.META_ITEM] = "Edit Item Tracker",
+	[ns.KIND.USER_OVERLAY] = "Edit Overlay",
+	[ns.KIND.META_OVERLAY] = "Edit Overlay",
 }
 
 -- The add/edit and New Container dialogs share one look: Blizzard's panel art, ButtonFrameTemplate
@@ -2662,6 +3605,30 @@ local DIALOG_SIDE_TAB_ICON_SIZE = 30
 -- 184px of content plus the content top and bottom.
 local CONTAINER_DIALOG_HEIGHT = 254
 
+-- Every TBT dialog opens beside the Cooldown Settings window, top edges aligned and this gap past
+-- the side tabs that hang off its right edge (measured from the Spells tab at open time, since the
+-- tab art is wider on some clients), whatever the dialog's kind or height; a dialog dragged away is put back on its next
+-- open. Without the settings window shown (a dialog never opens without it today) it falls back to
+-- the screen centre. Clamped, so a tall dialog or a settings window near the right edge stays on
+-- screen.
+local DIALOG_CDM_GAP = 4
+
+local function AnchorDialogBesideCDM(dialog)
+	dialog:ClearAllPoints()
+	local settings = CooldownViewerSettings
+	if settings and settings:IsShown() then
+		local x = DIALOG_CDM_GAP
+		local tab = settings.SpellsTab
+		local tabRight, settingsRight = tab and tab:GetRight(), settings:GetRight()
+		if tabRight and settingsRight and tabRight > settingsRight then
+			x = x + (tabRight - settingsRight) * tab:GetEffectiveScale() / dialog:GetEffectiveScale()
+		end
+		dialog:SetPoint("TOPLEFT", settings, "TOPRIGHT", x, 0)
+	else
+		dialog:SetPoint("CENTER", UIParent, "CENTER", 0, 50)
+	end
+end
+
 -- Builds one dialog frame. The built-in close button hides the dialog exactly like Cancel does --
 -- set directly rather than left on UIPanelCloseButton_OnClick, whose HideUIPanel is meant for
 -- frames the UIParent panel manager owns. Runs once per dialog at creation, never per frame.
@@ -2675,7 +3642,9 @@ function ns:CreatePanelDialog(name)
 	dialog.CloseButton:SetScript("OnClick", function()
 		dialog:Hide()
 	end)
-	dialog:SetPoint("CENTER", UIParent, "CENTER", 0, 50)
+	AnchorDialogBesideCDM(dialog)
+	dialog:SetClampedToScreen(true)
+	dialog:SetScript("OnShow", AnchorDialogBesideCDM)
 	-- DIALOG strata so it renders above everything, including the CDM settings window.
 	dialog:SetFrameStrata("DIALOG")
 	dialog:SetFrameLevel(200)
@@ -2722,7 +3691,6 @@ end
 -- original 240 so the spell-ID list rows' "(comma separated)" labels (the cast rule and the
 -- alternatives) fit on one line (see BuildSpellListField).
 local ADD_DIALOG_WIDTH = 260
-
 local function CreateAddDialog()
 	local dialog = ns:CreatePanelDialog("TBTAddBuffDialog")
 
@@ -2747,6 +3715,8 @@ local function CreateAddDialog()
 	local focusRing = {}
 	local values = {}
 	local readKeys = {}
+	-- Phase 95: the overlay edit's reused array of the entry keys whose control was touched.
+	local touchedKeys = {}
 
 	-- Declared before the build loop so a field's build may anchor to an earlier sibling built
 	-- earlier in TRACKER_FIELDS (a later sibling is not built yet and returns nil).
@@ -2908,7 +3878,12 @@ local function CreateAddDialog()
 		local dirty = forceLayout and true or false
 		for _, field in ipairs(fieldStates) do
 			local def, state = field.def, field.state
-			local relevant = not def.visible or (def.visible(state, ctx) and true or false)
+			-- Phase 99 (LEAD-01): a class-buff reminder opens a lead-time-only edit; only fields
+			-- flagged metaReminder = true are relevant for it (shown, validated, read), so its 18
+			-- Forever alternatives never reach MAX_CAST_RULE_IDS and nothing else is written.
+			-- ValidateAll and confirm both walk field.relevant, so this one line governs both.
+			local relevant = (not def.visible or (def.visible(state, ctx) and true or false))
+				and (ctx.kind ~= ns.KIND.META_REMINDER or def.metaReminder == true)
 			local shown = relevant and (not def.tab or def.tab == currentTab)
 			field.relevant = relevant
 			if shown ~= field.shown then
@@ -2932,6 +3907,21 @@ local function CreateAddDialog()
 		local allOk, message = ValidateAll()
 		ShowError(message)
 		confirmBtn:SetEnabled(allOk)
+
+		-- Live preview: an overlay being edited is drawn from what Save would write, on every change.
+		-- Save writes it for real; Cancel or any other close drops the draft (OnHide below).
+		if ctx.mode == "edit" and ctx.editingKey and ns:IsOverlayKind(ctx.kind) then
+			wipe(overlayDraft)
+			for _, field in ipairs(fieldStates) do
+				local entryKey = field.def.entryKey
+				if entryKey and OVERLAY_DRAFT_FIELDS[entryKey] then
+					overlayDraft[entryKey] = field.def.read(field.state, ctx)
+				end
+			end
+			ns:SetOverlayEditDraft(ctx.editingKey, overlayDraft)
+		else
+			ns:ClearOverlayEditDraft()
+		end
 	end
 	dialog.RefreshState = RefreshState
 
@@ -3023,7 +4013,37 @@ local function CreateAddDialog()
 			end
 		end
 
-		if ctx.mode == "add" then
+		-- Phase 94 (PROC-02): a typed ID always makes a user overlay. The number is the box's own,
+		-- exactly as typed. ns:AddOverlay refreshes the overlays itself; no tracker path runs, so
+		-- there are no preview timers to start.
+		if ctx.mode == "add" and ctx.kind == ns.KIND.USER_OVERLAY then
+			local ok, reason = ns:AddOverlay(values.spellID)
+			if not ok then
+				ShowError(reason or "")
+				return
+			end
+			ns:RefreshTBTSections()
+			dialog:Hide()
+		elseif ctx.mode == "edit" and ns:IsOverlayKind(ctx.kind) then
+			-- Phase 95: only a control the user touched is handed to the writer, so an untouched
+			-- Save writes nothing and a hand-edited saved value cannot block it. SetOverlayAppearance
+			-- refreshes the drawn overlays itself; no tracker path or preview timer runs for an
+			-- overlay key.
+			wipe(touchedKeys)
+			for _, field in ipairs(fieldStates) do
+				local entryKey = field.def.entryKey
+				if field.relevant and entryKey and field.state.touched then
+					touchedKeys[#touchedKeys + 1] = entryKey
+				end
+			end
+			local ok, reason = ns:SetOverlayAppearance(ctx.editingKey, values, touchedKeys)
+			if not ok then
+				ShowError(reason or "")
+				return
+			end
+			ns:RefreshTBTSections()
+			dialog:Hide()
+		elseif ctx.mode == "add" then
 			local ok, reason = ns:AddTrackedBuff(values.spellID, values.duration, nil, {
 				trackerType = ctx.kind,
 				section = "hidden",
@@ -3062,6 +4082,9 @@ local function CreateAddDialog()
 			ctx.kind = ns.KIND.USER_CD
 		elseif category == "reminders" then
 			ctx.kind = ns.KIND.USER_REMINDER
+		elseif category == ns.OVERLAY_SECTION_KEY then
+			-- Phase 94: typed input is always a USER kind; only Suggested may make a meta overlay.
+			ctx.kind = ns.KIND.USER_OVERLAY
 		else
 			ctx.kind = ns.KIND.USER_BUFF
 		end
@@ -3070,6 +4093,8 @@ local function CreateAddDialog()
 		-- every time the dialog opens.
 		dialog:SetTitle(ADD_TITLE_BY_CATEGORY[category] or ADD_TITLE_BY_CATEGORY.buffs)
 		confirmBtn:SetText("Add")
+		-- An overlay has nothing on Advanced. Set on every open: the dialog is one pooled frame.
+		advancedSideTab:SetShown(ctx.kind ~= ns.KIND.USER_OVERLAY)
 
 		for _, field in ipairs(fieldStates) do
 			field.def.reset(field.state, ctx)
@@ -3090,6 +4115,34 @@ local function CreateAddDialog()
 	-- must never open the dialog. kind comes from the saved entry's own trackerType, never from
 	-- the active tab or the key shape.
 	dialog.OpenForEdit = function(key)
+		-- Phase 95 (PROC-04): an overlay key opens the same dialog in overlay edit mode.
+		if ns:IsOverlayKey(key) then
+			local overlay = ns.db and ns.db.overlays and ns.db.overlays[key]
+			if not overlay then
+				return
+			end
+			wipe(ctx)
+			ctx.mode = "edit"
+			-- userOverlay or metaOverlay (Phase 96): both share every overlay field rule.
+			ctx.kind = ns:KeyKind(key)
+			ctx.editingKey = key
+			dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind])
+			confirmBtn:SetText("Save")
+			advancedSideTab:SetShown(false)
+			for _, field in ipairs(fieldStates) do
+				local def, state = field.def, field.state
+				def.reset(state, ctx)
+				-- A hidden field's prefill expects a tracker record (load calls ns:TrackerLoad,
+				-- duration formats entry.duration), never an overlay record.
+				if not def.visible or def.visible(state, ctx) then
+					def.prefill(state, overlay, ctx)
+				end
+			end
+			SelectGeneral()
+			dialog:Show()
+			FocusFirstShown()
+			return
+		end
 		local entry = ns.db and ns.db.trackedBuffs and ns.db.trackedBuffs[key]
 		if not ns:IsEditableTracker(entry) then
 			return
@@ -3102,6 +4155,10 @@ local function CreateAddDialog()
 
 		dialog:SetTitle(EDIT_TITLE_BY_KIND[ctx.kind] or EDIT_TITLE_BY_KIND[ns.KIND.USER_BUFF])
 		confirmBtn:SetText("Save")
+		-- An overlay-mode add may have hidden it on the previous open, so it is set on every open
+		-- (one pooled dialog). Phase 99: a class-buff reminder's lead-only edit has nothing on
+		-- Advanced, so it stays hidden for one.
+		advancedSideTab:SetShown(ctx.kind ~= ns.KIND.META_REMINDER)
 
 		for _, field in ipairs(fieldStates) do
 			-- Reset first so a field whose prefill does not touch every sub-widget still starts
@@ -3132,6 +4189,13 @@ local function CreateAddDialog()
 	-- editingKey can reach the next open in either mode.
 	dialog:SetScript("OnHide", function()
 		wipe(ctx)
+		ns:ClearOverlayEditDraft()
+		-- Phase 95: a colour picker this dialog opened is hidden and its callbacks invalidated, so a
+		-- late swatchFunc can never write into a closed or re-opened dialog.
+		local color = fieldById.overlayColor
+		if color and color.state.ClosePicker then
+			color.state.ClosePicker()
+		end
 	end)
 
 	return dialog
@@ -3540,23 +4604,25 @@ local function AnchorTabBelowCDMTabs()
 	if not anchorTo then
 		return -- XML anchor stays in effect
 	end
-	-- Cooldowns first, then Buffs under it, then Reminders under that: the order the user asked
-	-- for, and the order the XML placeholder anchors already declare, restated here because this
-	-- runs against the live rects once the window has been shown.
+	-- Cooldowns first, then Buffs under it, then Reminders, then Overlays (Phase 94): the order
+	-- the user asked for, and the order the XML placeholder anchors already declare, restated
+	-- here because this runs against the live rects once the window has been shown.
 	TBTSpellsTab:ClearAllPoints()
 	TBTSpellsTab:SetPoint("TOP", anchorTo, "BOTTOM", 0, TAB_GAP)
 	TBTSettingsTab:ClearAllPoints()
 	TBTSettingsTab:SetPoint("TOP", TBTSpellsTab, "BOTTOM", 0, TAB_GAP)
 	TBTRemindersTab:ClearAllPoints()
 	TBTRemindersTab:SetPoint("TOP", TBTSettingsTab, "BOTTOM", 0, TAB_GAP)
+	TBTOverlaysTab:ClearAllPoints()
+	TBTOverlaysTab:SetPoint("TOP", TBTRemindersTab, "BOTTOM", 0, TAB_GAP)
 end
 
 ---------------------------------------------------------------------
 -- Tab init
 ---------------------------------------------------------------------
 
--- All three TBT tabs are set up identically apart from their label, the category they
--- select and their icon. Written once here rather than inline per tab, so they cannot drift.
+-- Every TBT tab is set up identically apart from its label, the category it selects and its
+-- icon. Written once here rather than inline per tab, so they cannot drift.
 local function SetUpTBTTab(tab, label, category, iconPath)
 	-- Set icon via SetTexture (not SetAtlas — our icon is a file, not an atlas)
 	tab.Icon:SetTexture(iconPath)
@@ -3601,6 +4667,8 @@ function ns:InitCDMTab()
 	SetUpTBTTab(TBTSpellsTab, "TBT Cooldowns", "spells", TabIcon("icon_cooldown"))
 	SetUpTBTTab(TBTSettingsTab, "TBT Buffs", "buffs", TabIcon("icon_buff"))
 	SetUpTBTTab(TBTRemindersTab, "TBT Reminders", "reminders", TabIcon("icon_reminder"))
+	-- Phase 94 (PROC-01): the category string is ns.OVERLAY_SECTION_KEY's value.
+	SetUpTBTTab(TBTOverlaysTab, "TBT Overlays", "overlays", TabIcon("icon_overlay"))
 
 	-- Create TBT content panel — plain frame matching CDM's content area
 	-- CDM's CooldownScroll has NO backdrop — it's a plain ScrollFrame
@@ -3745,6 +4813,7 @@ function ns:InitCDMTab()
 	TBTSpellsTab:Show()
 	TBTSettingsTab:Show()
 	TBTRemindersTab:Show()
+	TBTOverlaysTab:Show()
 end
 
 -- Switch the CDM tab between the two tracker categories. The section frames are not rebuilt --
@@ -3772,7 +4841,12 @@ function ns:DismissTBTDialogs()
 end
 
 function ns:SelectTBTCategory(category)
-	if category ~= "spells" and category ~= "buffs" and category ~= "reminders" then
+	if
+		category ~= "spells"
+		and category ~= "buffs"
+		and category ~= "reminders"
+		and category ~= ns.OVERLAY_SECTION_KEY
+	then
 		return
 	end
 
@@ -3784,6 +4858,7 @@ function ns:SelectTBTCategory(category)
 	TBTSpellsTab:SetChecked(category == "spells")
 	TBTSettingsTab:SetChecked(category == "buffs")
 	TBTRemindersTab:SetChecked(category == "reminders")
+	TBTOverlaysTab:SetChecked(category == ns.OVERLAY_SECTION_KEY)
 
 	ns:ShowTBTPanel()
 	ns.RelayoutTBTSections()
@@ -3824,6 +4899,7 @@ function ns:ShowTBTPanel()
 	TBTSpellsTab:SetChecked(ns.tbtActiveCategory == "spells")
 	TBTSettingsTab:SetChecked(ns.tbtActiveCategory == "buffs")
 	TBTRemindersTab:SetChecked(ns.tbtActiveCategory == "reminders")
+	TBTOverlaysTab:SetChecked(ns.tbtActiveCategory == ns.OVERLAY_SECTION_KEY)
 	for _, tabButton in ipairs(GetCDMTabs()) do
 		if tabButton.SetChecked then
 			tabButton:SetChecked(false)
@@ -3851,6 +4927,7 @@ function ns:HideTBTPanel()
 	TBTSpellsTab:SetChecked(false)
 	TBTSettingsTab:SetChecked(false)
 	TBTRemindersTab:SetChecked(false)
+	TBTOverlaysTab:SetChecked(false)
 end
 
 ---------------------------------------------------------------------

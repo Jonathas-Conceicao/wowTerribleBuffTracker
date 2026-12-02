@@ -2,6 +2,7 @@
 
 ## Milestones
 
+- [x] **v0.6.0 Proc Overlay and Meta Tracker improvements** — Phases 94-103 (shipped 2026-12-01) — [archive](milestones/v0.6.0-ROADMAP.md)
 - [x] **v0.5.8 Headmaster's Charge reminder** — Phases 90-93 (shipped 2026-11-26) — [archive](milestones/v0.5.8-ROADMAP.md)
 - [x] **v0.5.7 Sleeping bag and some more** — Phases 86-89 (shipped 2026-11-10) — [archive](milestones/v0.5.7-ROADMAP.md)
 - [x] **v0.5.6 More Forever Reminders** — Phases 80-85 (shipped 2026-11-09) — [archive](milestones/v0.5.6-ROADMAP.md)
@@ -20,6 +21,25 @@
 - [x] **v0.2.4 SpellProvider Refactor** — Phases 17-24 (shipped 2026-04-22) — [archive](milestones/v0.2.4-ROADMAP.md)
 
 ## Phases
+
+<details>
+<summary>✅ v0.6.0 Proc Overlay and Meta Tracker improvements (Phases 94-103) — SHIPPED 2026-12-01</summary>
+
+Full detail archived at [`milestones/v0.6.0-ROADMAP.md`](milestones/v0.6.0-ROADMAP.md); requirements
+at [`milestones/v0.6.0-REQUIREMENTS.md`](milestones/v0.6.0-REQUIREMENTS.md).
+
+- [x] Phase 94: Overlays Tab and Custom Overlays — CDM-driven screen overlays on both clients
+- [x] Phase 95: Overlay Appearance, Duration Indicator and Preview — art, colour, size, position (rotation in 102), drain, preview
+- [x] Phase 96: Forever Suggested Procs — class proc rows with SpellActivationOverlay art
+- [x] Phase 97: Forever Stack Counter — stack numbers in Merge Mode (non-stacking learned in 102)
+- [x] Phase 98: Forever Potion Meta-Trackers — potion families (Discolored, Healthstone, Mana Gem added in 102)
+- [x] Phase 99: Reminder Lead Time and Suggested Reminders — shipped untested (user decision)
+- [x] Phase 100: Meta Tracker Identity — banners on meta tiles, `TBT Meta Tracker:` tooltips
+- [x] Phase 101: Cleanup
+- [x] Phase 102: Testing Pass — user sign-off with untested items recorded
+- [x] Phase 103: Release Review — user art shipped, CHANGELOG reviewed; README deferred to 999.35
+
+</details>
 
 <details>
 <summary>✅ v0.5.8 Headmaster's Charge reminder (Phases 90-93) — SHIPPED 2026-11-26</summary>
@@ -350,8 +370,8 @@ code. Verifying code that is about to be rewritten gets the order backwards.
 
 ## Phase Details
 
-*Every phase through v0.5.8 (Phases 1-93) is archived under `.planning/milestones/`. The most recent
-is [`v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md), which carries the full detail for Phases 90-93.*
+*Every phase through v0.6.0 (Phases 1-103) is archived under `.planning/milestones/`. The most recent
+is [`v0.6.0-ROADMAP.md`](milestones/v0.6.0-ROADMAP.md), which carries the full detail for Phases 94-103.*
 
 ## Progress
 
@@ -427,6 +447,16 @@ is [`v0.5.8-ROADMAP.md`](milestones/v0.5.8-ROADMAP.md), which carries the full d
 | 91. Cleanup | v0.5.8 | — | Complete (inline) | 2026-11-26 |
 | 92. Testing Pass | v0.5.8 | — | Complete (testing pass) | 2026-11-26 |
 | 93. Release Review | v0.5.8 | — | Complete (user review) | 2026-11-26 |
+| 94. Overlays Tab and Custom Overlays | v0.6.0 | 4/4 | Complete | 2026-12-01 |
+| 95. Overlay Appearance, Duration Indicator and Preview | v0.6.0 | 4/4 | Complete | 2026-12-01 |
+| 96. Forever Suggested Procs | v0.6.0 | 4/4 | Complete | 2026-12-01 |
+| 97. Forever Stack Counter | v0.6.0 | 1/1 | Complete | 2026-12-01 |
+| 98. Forever Potion Meta-Trackers | v0.6.0 | 2/2 | Complete | 2026-12-01 |
+| 99. Reminder Lead Time and Suggested Reminders | v0.6.0 | 3/3 | Complete | 2026-12-01 |
+| 100. Meta Tracker Identity | v0.6.0 | 2/2 | Complete | 2026-12-01 |
+| 101. Cleanup | v0.6.0 | 1/1 | Complete | 2026-12-01 |
+| 102. Testing Pass | v0.6.0 | — | Complete (untested items recorded) | 2026-12-01 |
+| 103. Release Review | v0.6.0 | — | Complete (README deferred to 999.35) | 2026-12-01 |
 
 *Phases 43 and 44 ran as in-game testing passes rather than plan-driven phases, so they have no
 plan count and no phase directory. Their record is the run sheets in `.planning/testing/`.*
@@ -774,7 +804,10 @@ spell to cast is **1459, Arcane Intellect**, which grants the Arcane Familiar bu
 is known. The cast spellID defaults to the reminder's own spellID and can be overridden in the
 reminder's advanced settings. Built-in reminders ship with the right cast spell already set.
 
-**999.19 — Custom trackers show the buff's stack count.** Intake 2026-09-30, user request, found
+**999.19 — Custom trackers show the buff's stack count.** **Forever only (user, 2026-11-30).**
+**Probed 2026-11-30: feasible in combat.** Writing the CDM's secret `auraDataCached.applications`
+straight into a TBT FontString works; `GetAuraApplicationDisplayCount` is refused. Open: hiding a
+count of 1. See `.planning/research/PROC-STACKS-PROBE.md`. Intake 2026-09-30, user request, found
 during the v0.5.1 in-game review. TBT's custom (user) buff trackers ignore stacks: nothing TBT
 draws for a user tracker carries a stack number, so a stacking buff shows no count. The only stack
 count TBT draws today is its own cast-derived `timer.stacks` for built-in racials, on the
@@ -906,7 +939,10 @@ Would close 999.21, 999.22, 999.23 and 999.24 by deleting their code paths. Re-c
 (Centered) against the new path. Keep 999.24's requirement: no path may paint one thing over
 every cell.
 
-**999.27 — Custom cooldown trackers keep a stale charge count after a spec change.** Found
+**999.27 — Custom cooldown trackers keep a stale charge count after a spec change.** On
+2026-11-30 the user put this up for the next milestone's probing as "fix the CDM buff tracker not
+showing stacks"; the stack-count result is recorded under 999.19 and in
+`.planning/research/PROC-STACKS-PROBE.md`. The charge-count bug below is not yet probed. Found
 2026-10-10 by the v0.5.2 Phase 70 planner and the whole-path review (`70-MERGE-PATH-REVIEW.md`).
 The same pattern as 999.21, outside Merge Mode: `Display.lua`'s `chargeCapable` cache is sticky per spellID
 and never cleared on a spec or talent change, and `ApplyChargeCount` keeps the previous text when
@@ -986,7 +1022,7 @@ follows it (`syncedAt` in `ns:StartReminderFromCast`); cooldown buffs do not. If
 arrives just before the cast, the cast resets the timer to the typed Duration for about half a
 second, until the post-cast re-check moves it back.
 
-**999.29 — Weapon-enchant reminders.** Intake 2026-11-09, user request, raised at the v0.5.6
+**999.29 — Weapon-enchant reminders.** **Closed 2026-11-30: fixed, per the user.** Intake 2026-11-09, user request, raised at the v0.5.6
 kickoff. **Not for now:** the user asked for it to be noted only.
 
 Reminders for weapon enchants: shaman imbues (60 min on Forever), rogue poisons, oils, sharpening
@@ -994,6 +1030,62 @@ stones and the like. They are weapon enchants with no aura, so the reminder aura
 (`ns:ReadPlayerAura`, `ns:RefreshAuraStates`) cannot see them; they would need a
 `GetWeaponEnchantInfo` path. Research: `.planning/research/FOREVER-REMINDERS.md` §6, where they are
 excluded from v0.5.6 for this reason.
+
+**999.30 — Proc-overlay (Activation Overlay) art for tracked buffs.** **Probed 2026-11-30 on
+Forever: feasible.** Presence comes from the CDM item frame fields and the drain from
+`SetMinMaxValues(t0, secret expirationTime)`, both clean in combat. Forever has no Blizzard
+overlay art and never fires `SPELL_ACTIVATION_OVERLAY_SHOW`, so TBT ships its own art. See
+`.planning/research/PROC-STACKS-PROBE.md`. Intake 2026-11-30, user
+request, slated for the next milestone. Show a buff, both TBT's custom trackers and the buffs that
+Blizzard's CDM tracks (especially procs), using the Spell Activation Overlay style: the proc art drawn
+around the screen centre. **Probe first.** Build a probe in `tools/TBTProbe/` to find what can be
+driven without a Lua-error fest: secret values, taint from touching Blizzard's overlay frame, and
+whether the overlay art and atlases can be reused from TBT's own frame. TBT has no overlay code
+today. For CDM-tracked procs the state must come from the CDM's own answer, as Merge Mode does
+(999.16), never from a secret aura read.
+
+**999.31 — Configurable reminder lead time.** Intake 2026-11-30, user request, slated for the next
+milestone. A reminder's lead window is fixed today at `REMINDER_LEAD_FRACTION = 0.1` of the buff's
+duration, with a `REMINDER_LEAD_MIN = 1` second floor (`BuffEngine.lua:1811-1831`, `ns:ReminderInLead`).
+Keep 10% as the default, but let the user set a custom lead time per reminder. Open question: is it a
+value in seconds, a percentage, or both? Any new field goes through the shared add/edit field list
+(999.12) and gets a SavedVariables default. It must never rewrite a typed value.
+
+**999.32 — Forever potion meta-trackers: Health, Mana, Rejuvenation.** Intake 2026-11-30, user
+request, slated for the next milestone. Forever only. One meta-tracker per potion family. Each shows
+the icon and the bag count of the **highest-ranked potion of that family that the player can use**.
+Builds on 999.6's measured facts (shipped in v0.4.1): every Forever potion shares one 120s cooldown,
+`C_Item.GetItemCooldown` and `GetItemCount` can be read in combat, and the count goes down on
+`UNIT_SPELLCAST_SUCCEEDED` and is reconciled out of combat. Open questions: how "can use" is decided.
+`IsUsableItem` is dynamic (999.6), so the required level from item info is the likely filter. The
+other questions are how ranks are ordered (an item-ID table per family vs item level), and what the
+tile shows when the player has none of a family. Check overlap with the existing `PotProviderMixin`
+and the Suggested item catalogue (Phase 46), which already offers individual potions.
+
+**999.33 — Distinct art marking TBT's meta trackers.** Intake 2026-11-30, user request, paired with
+999.32. Every built-in meta tracker gets a side banner drawn on top of its icon, so players can tell
+TBT's own trackers (Lust, Trinket, Pot, the 999.32 potions, class-buff reminders, …) from the ones
+they created. **The user is making the art.** The source PNG goes in `Media/Source/`, converted with
+`scripts/png2blp.js` into `Media/Textures/`. Open questions: does it apply to CDM tiles, the live
+display, or both, and does it need the `_ally`/`_horde` faction pair like the tab icons?
+
+**999.34 — Reminders tab: Suggested shows only reminders that are not tracked yet.** Intake
+2026-11-30, user request, small. The Cooldowns tab's item catalogue already hides items that are
+tracked. The Reminders tab does not. `CDMTab.lua:1038-1048` places every key from
+`ns:MetaReminderSuggestionKeys()`, and its comment records that this was **deliberate in Phase 57.4
+(MREM-02)**: *"A tile stays after its reminder exists, so dragging it again moves that reminder."*
+The user now wants it to match the item behaviour, so this reverses that decision. Moving an
+existing reminder then goes through its own tile.
+
+**999.35 — README update for v0.6.0 features.** Intake 2026-12-01, user decision at the v0.6.0
+Release Review: README and screenshots were skipped for that release and deferred here. The README
+(also pasted into CurseForge and Wago) still needs: the Overlays tab (custom overlays on both
+clients; art, colour, size, position, rotation, duration drain, preview, hide-the-buff in Merge
+Mode; Forever's Suggested class procs, Fingers of Frost split by charges), Forever stack numbers in
+Merge Mode, the Forever potion-family trackers (Health, Mana, Rejuvenation, Discolored, Healthstone,
+Mana Gem), reminder lead time, the meta-tracker banner and tooltip, Show Unlearned in TBT tabs, and
+usable trade goods in Suggested items. New screenshots of the Overlays tab and an overlay in game,
+taken by the user. The v0.6.0 section of `CHANGELOG.md` is the feature list to work from.
 
 *The four original backlog phases — 999.1 (Edit Mode mouse-down), 999.2 (README and store copy),
 999.3 (single-TOC migration) and 999.4 (`@project-version@` in dev installs) — were promoted into
@@ -1010,3 +1102,5 @@ entries above are kept as the design record.*
 *999.5, 999.21-999.26 were promoted into v0.5.2 on 2026-10-10 (Phases 67-72); 999.8 and 999.10 close
 with the racial removal in Phase 67; 999.20 was closed as recorded in error. Their entries above are
 kept as the design record.*
+
+*999.29 was closed as fixed on 2026-11-30, per the user. Its entry above is kept as the design record.*

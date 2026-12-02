@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.6.0 — Proc Overlays and Meta Tracker improvements
+
+Spell-alert style overlays for any buff the Cooldown Manager tracks,
+new potion trackers for Forever, and clearer built-in trackers.
+
+### New Features
+- Overlays tab: show a proc art around the screen centre while a buff
+  is up, like Blizzard's spell alerts. Works for any buff the Cooldown
+  Manager tracks, on Forever and retail
+- Overlays: choose the art, colour, size, position and rotation;
+  optionally drain the art as the buff runs out; all active overlays
+  preview while the Cooldown Manager settings are open
+- Overlays: optionally hide the buff's own icon or bar while its
+  overlay shows (Merge Mode)
+- Forever: suggested overlays for each class's procs (Clearcasting,
+  Missile Barrage, Fingers of Frost, Hot Streak, Omen of Clarity,
+  Nature's Grace, Nightfall and more)
+- Forever: stack numbers on buff icons and bars in Merge Mode
+- Forever: Health, Mana, Rejuvenation, Discolored Healing Potion,
+  Healthstone and Mana Gem trackers, showing your best usable rank,
+  its count and the shared cooldown
+- Reminders: set how early each reminder shows (lead time); the
+  default stays 10% of the duration
+- Built-in trackers are marked with a TBT banner to differentiate from
+  user created ones more easily, and their tooltips start with "TBT
+  Meta Tracker" and a short description
+- Suggested items now include usable trade goods, such as Dark Rune
+  and Demonic Rune
+
+### Changes
+- TBT tabs follow the Cooldown Manager's "Show Unlearned" option
+- Suggested no longer offers trackers or reminders you already have
+- Edit windows open beside the Cooldown Manager settings
+- Headmaster's Charge reminder only loads while the staff is equipped
+
 ## v0.5.8 — Headmaster's Charge reminder
 
 ### New Features
